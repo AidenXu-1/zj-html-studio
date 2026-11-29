@@ -2,7 +2,7 @@ import { request } from "node:http";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createConnection } from "node:net";
-import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
 import path from "node:path";
@@ -496,7 +496,8 @@ describe("PreviewServer", () => {
 
   it("rejects HTML above the common file limit before allocating a search transform", async () => {
     const oversizedPath = path.join(tempRoot, "site", "course", "oversized.html");
-    await writeFile(oversizedPath, Buffer.alloc(MAX_SEARCH_BRIDGE_HTML_BYTES + 1, 97));
+    await writeFile(oversizedPath, "");
+    await truncate(oversizedPath, MAX_SEARCH_BRIDGE_HTML_BYTES + 1);
     const oversized = await server.createSession({
       enableSearchBridge: true,
       entryRelativePath: path.join("site", "course", "oversized.html"),
@@ -706,10 +707,9 @@ describe("PreviewServer", () => {
   });
 
   it("rejects HTML larger than the immutable snapshot limit", async () => {
-    await writeFile(
-      path.join(tempRoot, "site", "course", "too-large.html"),
-      Buffer.alloc(MAX_HTML_PREVIEW_BYTES + 1, 0x61)
-    );
+    const oversizedPath = path.join(tempRoot, "site", "course", "too-large.html");
+    await writeFile(oversizedPath, "");
+    await truncate(oversizedPath, MAX_HTML_PREVIEW_BYTES + 1);
     const oversized = await server.createSession({
       entryRelativePath: path.join("site", "course", "too-large.html"),
       scopeRelativePath: "site"

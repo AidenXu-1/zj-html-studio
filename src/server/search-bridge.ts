@@ -1,4 +1,4 @@
-import { scanHtmlDocument } from "../scope/bounded-html-parser";
+import { hasDeclarativeClosedShadowRoot as scanClosedShadowRoots } from "./shadow-root-scan";
 import { createHash } from "node:crypto";
 import type { DeckState } from "../presentation/deck-state";
 import { MAX_HTML_PREVIEW_BYTES } from "./preview-limits";
@@ -75,27 +75,11 @@ export function injectSearchBridgeBuffer(
 /** Page control does not require decoding/scanning embedded media as HTML text. */
 export function createPageBridgeScript(source: Buffer, nonce: string, channel: string, allowDynamicPageScripts: boolean): Buffer {
   const searchEnabled = source.byteLength <= MAX_SEARCH_BRIDGE_HTML_BYTES;
-  const hasDeclarativeClosedShadowRoot = searchEnabled && mayDeclareShadowRoot(source) && scanHtmlDocument(source.toString("utf8"), {
-    maxCharacters: source.length,
-    maxPageScripts: 0,
-    maxReferences: 0
-  }).hasDeclarativeClosedShadowRoot;
+  const hasDeclarativeClosedShadowRoot = searchEnabled && scanClosedShadowRoots(source);
   return Buffer.from(
     `<script nonce="${nonce}">document.currentScript?.remove();if(parent===top){${buildSearchBridgeSource(channel, hasDeclarativeClosedShadowRoot, allowDynamicPageScripts, createHash("sha256").update(source).digest("hex"), searchEnabled)}}</script>`,
     "utf8"
   );
-}
-
-// HTML attribute names are ASCII case-insensitive. A bounded, overlapping
-// prefilter avoids decoding/copying all embedded media just to rule out this
-// uncommon attribute. Positive candidates still use the full HTML parser.
-function mayDeclareShadowRoot(source: Buffer): boolean {
-  const chunkBytes = 64 * 1024;
-  const overlap = "shadowrootmode".length - 1;
-  for (let start = 0; start < source.length; start += chunkBytes) {
-    if (/shadowrootmode/i.test(source.toString("latin1", start, Math.min(source.length, start + chunkBytes + overlap)))) return true;
-  }
-  return false;
 }
 
 function buildSearchBridgeSource(
@@ -223,6 +207,7 @@ function searchBridgeRuntime(
   let manualRefreshTimer = 0;
   let lastManualMatch: ManualSearchMatch | null = null;
   let navigatingSearchRun = 0;
+  let pendingExplicitSearch: { requestId: number; query: string; direction: "current" | "next" | "previous"; targetPage?: number; page: number | undefined; hash: string; deadline: number } | null = null;
   let scrollTimer = 0;
   let deckTimer = 0;
   let lastReportedDeck = "";
@@ -250,6 +235,8 @@ function searchBridgeRuntime(
   }
 
   const post = (message: Omit<SearchBridgeMessage, "channel">): void => {
+    if (message.type === "html-studio-search-result" && message.requestId === pendingExplicitSearch?.requestId
+      && !message.searchInvalidated) pendingExplicitSearch = null;
     port?.postMessage({ channel, ...message });
   };
   type DeckSnapshot = { state: DeckState; elements: Element[]; navigation: "hash" | "keyboard" } | AdapterSnapshot;
@@ -429,7 +416,19 @@ function searchBridgeRuntime(
       // animation elsewhere in the page must not reset every Next to result 1.
       if (!manualRefreshTimer) manualRefreshTimer = nativeSetTimeout(() => {
         manualRefreshTimer = 0;
-        if (query) requestSearch(query, "current", latestSearchRequestId, true);
+        if (!query) return;
+        const pending = pendingExplicitSearch;
+        if (pending && pending.deadline > nativeNow() && pending.query === query
+          && pending.requestId === latestSearchRequestId && pending.hash === location.hash
+          && pending.page === readDeckState()?.current) {
+          // A cancelled first scan has not fulfilled the user's navigation yet.
+          // Retry that intent for a bounded period; completed searches and
+          // deliberate page changes remain passive background refreshes.
+          requestSearch(query, pending.direction, latestSearchRequestId, false, pending.targetPage, true);
+        } else {
+          pendingExplicitSearch = null;
+          requestSearch(query, "current", latestSearchRequestId, true);
+        }
       }, 120);
       return;
     }
@@ -1177,7 +1176,10 @@ function searchBridgeRuntime(
       countReliable: false
     });
   };
-  const requestSearch = (next: string, direction: "current" | "next" | "previous", requestId: number, refresh = false, targetPage?: number): void => {
+  const requestSearch = (next: string, direction: "current" | "next" | "previous", requestId: number, refresh = false, targetPage?: number, retry = false): void => {
+    if (!refresh && !retry) pendingExplicitSearch = next ? {
+      requestId, query: next, direction, targetPage, page: readDeckState()?.current, hash: location.hash, deadline: nativeNow() + 2_000
+    } : null;
     void runSearch(next, direction, requestId, refresh, targetPage).catch(() => {
       if (latestSearchRequestId !== requestId || query !== next) return;
       found = false;
@@ -1191,6 +1193,7 @@ function searchBridgeRuntime(
     const data = event.data as Partial<SearchBridgeMessage> & { direction?: string };
     if (!data || data.channel !== channel) return;
     if (data.type === "html-studio-deck-go") {
+      pendingExplicitSearch = null;
       readingRestoreRun += 1;
       const deck = readDeckState();
       if (!deck || !Number.isSafeInteger(data.page) || data.page! < 1 || data.page! > deck.pages.length) return;
@@ -1200,6 +1203,7 @@ function searchBridgeRuntime(
       return;
     }
     if (data.type === "html-studio-page-state-restore") {
+      pendingExplicitSearch = null;
       if (data.page !== undefined && (!Number.isSafeInteger(data.page) || data.page < 1 || data.page > 500)) return;
       const run = ++readingRestoreRun;
       const restorePort = port;
@@ -1297,6 +1301,7 @@ function searchBridgeRuntime(
   addEventListener("animationend", () => { invalidateSearch(); scheduleDeckState(); }, true);
   addEventListener("transitionend", () => { invalidateSearch(); scheduleDeckState(); }, true);
   addEventListener("pagehide", () => {
+    pendingExplicitSearch = null;
     deckNavigationRun += 1;
     readingRestoreRun += 1;
     if (manualRefreshTimer) nativeClearTimeout(manualRefreshTimer);
@@ -1308,7 +1313,11 @@ function searchBridgeRuntime(
     post({ type: "html-studio-search-leaving" });
     port?.close();
   });
+  for (const type of ["pointerdown", "wheel"]) addEventListener(type, () => {
+    if (!navigatingSearchRun) pendingExplicitSearch = null;
+  }, { capture: true, passive: true });
   addEventListener("click", event => {
+    if (!navigatingSearchRun) pendingExplicitSearch = null;
     scheduleDeckState();
     const link = event.target instanceof ElementType
       ? event.target.closest<HTMLAnchorElement>("a[href]")
@@ -1324,6 +1333,7 @@ function searchBridgeRuntime(
     }
   }, true);
   addEventListener("keydown", event => {
+    if (!navigatingSearchRun) pendingExplicitSearch = null;
     scheduleDeckState();
     const legacyKeyCode = (event as unknown as { keyCode?: number }).keyCode;
     if (event.isComposing || legacyKeyCode === 229) return;

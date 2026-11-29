@@ -147,12 +147,24 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
       if (!continuous) return null;
     }
     const groups = new Map<Element,Element[]>();
+    const isPage = (el: Element): boolean => el.tagName === "SECTION"
+      || words(el).some(c=>["slide","page","screen","slide-page","slidev-page"].includes(c)) || Boolean(get(el,"data-slide"));
+    const add = (el: Element): void => {
+      const parent=el.parentElement;
+      if(!parent) return;
+      const group=groups.get(parent) ?? [];
+      if(!group.includes(el)) group.push(el);
+      groups.set(parent,group);
+    };
     for(const el of all){
-      if(!el.parentElement) continue;
-      const classes=words(el);
-      if(el.tagName !== "SECTION" && !classes.some(c=>["slide","page","screen","slide-page","slidev-page"].includes(c)) && !get(el,"data-slide")) continue;
-      const group=groups.get(el.parentElement) ?? [];
-      group.push(el);groups.set(el.parentElement,group);
+      if(!el.parentElement || !isPage(el)) continue;
+      add(el);
+      // Some authors put visibility and animation on a wrapper, while the
+      // semantic slide inside it owns a fixed-size canvas. Lift only a single
+      // direct page child; the same stage/visibility/ambiguity checks still apply.
+      const parent=el.parentElement;
+      if(!isPage(parent) && parent.children.length <= 16
+        && Array.from(parent.children).filter(isPage).length === 1) add(parent);
     }
     const matches: Array<{list:Element[];current:number}> = [];
     for(const [parent,list] of groups){
@@ -181,8 +193,18 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
     const counters = all.filter(el=>/^(page[-_]?counter|slide[-_]?counter|page[-_]?number|pagination)$/i.test(get(el,"id")));
     for(const el of counters){const m=/^(\d{1,3})\s*[/／]\s*(\d{1,3})$/.exec(content(el));if(m&&(Number(m[1])!==current||Number(m[2])!==list.length))return null;}
     const links=list.map(el=>controls.find(link=>link.tagName==="A"&&get(el,"id")&&get(link,"href")==="#"+get(el,"id")));
-    const go=links.every(Boolean) ? (page:number)=>{apply(click,links[page-1]!,[]);}
-      : prev.length===1 && next.length===1 ? (page:number)=>{apply(click,page>current?next[0]!:prev[0]!,[]);} : undefined;
+    let direct: ((page: number) => void) | undefined;
+    try {
+      const author=record((window as unknown as Record<string,unknown>).__deck);
+      const show=author?.show;
+      if (author?.count===list.length && typeof show==="function") direct=(page:number)=>{
+        // The author contract is zero based. Acknowledgement still comes from
+        // the visible DOM, never from the return value of this call.
+        try { apply(show,author,[page-1]); } catch { /* An author error cannot acknowledge a page. */ }
+      };
+    } catch { /* Throwing author getters must not disable ordinary controls. */ }
+    const go=direct ?? (links.every(Boolean) ? (page:number)=>{apply(click,links[page-1]!,[]);}
+      : prev.length===1 && next.length===1 ? (page:number)=>{apply(click,page>current?next[0]!:prev[0]!,[]);} : undefined);
     return snapshot("dom",list,current,go);
   };
 }
