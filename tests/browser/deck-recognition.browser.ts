@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { injectSearchBridge, type SearchBridgeMessage } from "../../src/server/search-bridge";
+import { wrappedDeck } from "../fixtures/wrapped-deck";
 
 interface Harness { states: SearchBridgeMessage[]; port: MessagePort }
 let browser: Browser;
@@ -23,6 +24,28 @@ async function jump(page: Page, n: number): Promise<void> {
   await page.waitForFunction(n=>(window as unknown as Harness).states.at(-1)?.deck?.current===n,n);
 }
 describe("general course recognition",()=>{
+  it("recognizes wrapped pages and jumps directly through a corroborated author API",async()=>{
+    const page=await open(wrappedDeck());
+    try {
+      expect((await page.evaluate(()=>(window as unknown as Harness).states.at(-1)?.deck))?.pages).toHaveLength(78);
+      for(const n of [15,16,78,15]) {
+        await jump(page,n);
+        expect(await page.frameLocator('iframe').locator('.frame.cur').getAttribute('id')).toBe(`p${n}`);
+      }
+    }finally{await page.close();}
+  });
+  it("rejects a mismatched author API and still follows native wrapped-page controls",async()=>{
+    const page=await open(wrappedDeck(3).replace('count:frames.length','count:999'));
+    try {
+      await jump(page,3);
+      expect(await page.frameLocator('iframe').locator('.frame.cur').getAttribute('id')).toBe('p3');
+    }finally{await page.close();}
+  });
+  it("keeps ordinary page controls usable when an optional author getter throws",async()=>{
+    const page=await open(wrappedDeck(3,false).replace('</script>',"Object.defineProperty(window,'__deck',{get(){throw Error('Unavailable author API')}});</script>"));
+    try { await jump(page,3); }
+    finally { await page.close(); }
+  });
   it("keeps a scaled presentation recognized in tall and wide preview areas",async()=>{
     const html=generic().replace('body{margin:0}.deck{height:100vh}.screen{display:none;height:90vh}',
       'html,body{margin:0;width:100%;height:100%;overflow:hidden}.deck{position:absolute;width:1920px;height:1080px;transform-origin:top left}.screen{display:none;height:100%}')

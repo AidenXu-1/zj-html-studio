@@ -974,7 +974,7 @@ export class HtmlPreviewView extends FileView {
     iframe.addEventListener("load", onLoad);
     iframe.addEventListener("error", onError, { once: true });
     controller.signal.addEventListener("abort", onAbort, { once: true });
-    timeout = this.timerWindow.setTimeout(() => fail(new PreviewEntryProbeError(504)), 16_000);
+    timeout = this.timerWindow.setTimeout(() => fail(new PreviewEntryProbeError(504)), (session.documentLoadTimeoutMs ?? 15_000) + 1_000);
     this.iframeHost.append(host);
     this.candidateHost = host;
     navigationStarted = true;

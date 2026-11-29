@@ -44,7 +44,6 @@ import { parseHtmlEmbedSize } from "./embed-size";
 
 const OFFSCREEN_RELEASE_DELAY_MS = 12_000;
 const MAX_EMBED_DIAGNOSTICS = 100;
-const EMBED_CANDIDATE_TIMEOUT_MS = 16_000;
 
 interface PreparedEmbedCandidate {
   dependencies: Set<string>;
@@ -726,7 +725,7 @@ export class HtmlEmbed extends Component {
     controller.signal.addEventListener("abort", onAbort, { once: true });
     timeout = this.context.containerEl.win.setTimeout(
       () => fail(new PreviewEntryProbeError(504)),
-      EMBED_CANDIDATE_TIMEOUT_MS
+      (session.documentLoadTimeoutMs ?? 15_000) + 1_000
     );
     navigationStarted = true;
     iframe.src = ticket.url;

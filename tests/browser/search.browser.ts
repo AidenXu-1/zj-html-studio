@@ -44,6 +44,21 @@ async function search(page: Page, query: string, direction = "current", targetPa
 
 const textPage = '<p id="first">个人<strong>知识</strong>库</p><p id="second">知识库</p><span id="clock">00:00</span>';
 describe("page search in actual Chromium", () => {
+  it("retains the first search navigation when an unrelated animation invalidates its scan", async () => {
+    const page=await open(`<style>.slide{display:none}.slide.active{display:block}</style>
+      <section class="slide active" id="p01"><span id="clock"></span>${('<p>'+ 'Course material '.repeat(60) +'</p>').repeat(1500)}</section>
+      <section class="slide" id="p02"><h1>Animation target</h1></section>
+      <script>addEventListener('hashchange',()=>document.querySelectorAll('.slide').forEach(s=>s.classList.toggle('active','#'+s.id===location.hash)))</script>`);
+    try {
+      await page.frames()[1]!.evaluate(()=>{
+        let count=0;const timer=setInterval(()=>{document.getElementById('clock')!.textContent=String(count++);if(count===200)clearInterval(timer)},5);
+      });
+      expect(await search(page,"Animation target")).toMatchObject({found:true,page:2});
+      await page.frames()[1]!.evaluate(()=>{location.hash='p01'});
+      await page.waitForTimeout(300);
+      expect(await page.frameLocator('iframe').locator('.active').getAttribute('id')).toBe('p01');
+    }finally{await page.close();}
+  });
   it("searches a long readable document while ignoring large script and style bodies", async () => {
     const content = "<p>" + "readable words ".repeat(90_000) + "</p><p>Unique target</p>";
     const page = await open(`<script type="application/json">${JSON.stringify("x".repeat(5 * 1024 * 1024))}</script><style>/*${"x".repeat(600_000)}*/</style>${content}`);

@@ -91,7 +91,7 @@ Marketplace capability disclosures describe these necessary operations. See [SEC
 
 Page recognition covers continuous `p01…pNN` and `slide-01…slide-NN` identifiers, supported fixed-canvas decks, Reveal, Swiper, and mutually exclusive slides with arbitrary or missing IDs. Recognition and navigation are checked separately, using the author's controls and actual results. Articles containing carousels are not automatically treated as decks.
 
-- A single HTML file can be up to **64 MiB**. Large media work best as separate resources. Bounded scanning and session limits prevent unbounded memory growth.
+- A single HTML file can be up to **1 GiB (1024 MiB)**. Larger files take longer to open and use more memory; the loading deadline scales with file size. Separate media resources remain more efficient. Text indexing, page detection, source viewing, and concurrent snapshots keep their own finite limits.
 - Search reads loaded text, not image text or pages a virtual deck has not created. It skips script, style, and image data.
 - HTML editing, automatic dark-mode rewriting, MHTML/MHT, and mobile devices are not supported.
 - Markdown embedding depends on a host capability checked at startup. If removed in a future host, only embedding is disabled; HTML tabs remain available.

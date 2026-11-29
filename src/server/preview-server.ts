@@ -24,7 +24,7 @@ import {
 import { getFixedCanvasStyle } from "./fixed-canvas";
 import { SearchTransformLimiter } from "./search-transform-limiter";
 import { HtmlSnapshotLimiter } from "./html-snapshot-limiter";
-import { MAX_HTML_PREVIEW_BYTES } from "./preview-limits";
+import { MAX_HTML_PREVIEW_BYTES, htmlLoadTimeoutMs } from "./preview-limits";
 import { isShareableFile, ResourceAccessPolicy } from "./resource-access-policy";
 export { MAX_HTML_PREVIEW_BYTES } from "./preview-limits";
 import {
@@ -156,6 +156,7 @@ export interface CreatePreviewSessionOptions {
 }
 
 export interface PreviewSession {
+  documentLoadTimeoutMs?: number;
   resourceFiles?: readonly string[];
   approvedFiles?: readonly string[];
   entryUrl: string;
@@ -333,6 +334,7 @@ export class PreviewServer {
         mode: options.mode ?? "safe",
         origin,
         entryUrl: `${origin}/${encodeRelativeUrlPath(relativeEntry)}`,
+        documentLoadTimeoutMs: htmlLoadTimeoutMs(entryStats.size),
         searchChannel: searchBridgeEnabled ? randomBytes(24).toString("hex") : undefined,
         scopeRelativePath: toVaultRelativePath(vaultRoot, scopeAbsolutePath),
         scopeAbsolutePath,
@@ -474,7 +476,7 @@ export class PreviewServer {
       }
     };
     session.pendingDocumentLoad = ticket;
-    timeout = scheduleProbeTimeout(() => ticket.settle({ ok: false, statusCode: 504 }), PREVIEW_DOCUMENT_LOAD_TIMEOUT_MS);
+    timeout = scheduleProbeTimeout(() => ticket.settle({ ok: false, statusCode: 504 }), session.documentLoadTimeoutMs ?? PREVIEW_DOCUMENT_LOAD_TIMEOUT_MS);
     return {
       cancel: () => ticket.settle({ ok: false, statusCode: 499 }),
       completion,
@@ -1324,6 +1326,7 @@ export class PreviewServer {
       resourceFiles: [...(session.resourceFiles ?? [])],
       approvedFiles: [...(session.approvedFiles ?? [])],
       entryUrl: session.entryUrl,
+      documentLoadTimeoutMs: session.documentLoadTimeoutMs,
       id: session.id,
       mode: session.mode,
       origin: session.origin,

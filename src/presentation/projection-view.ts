@@ -174,7 +174,7 @@ export class ProjectionView extends ItemView {
         this.checkReady();
       });
       iframe.addEventListener("error", () => this.fail(), { once: true });
-      this.timeout = this.timerWindow.setTimeout(() => this.fail(), 15_000);
+      this.timeout = this.timerWindow.setTimeout(() => this.fail(), (session.documentLoadTimeoutMs ?? 15_000) + 1_000);
       void this.ticket.completion.then(result => {
         if (generation !== this.generation) return;
         if (!result.ok || !result.searchBridgeAvailable) { this.fail(result.statusCode === 412 ? "document-changed" : undefined); return; }
@@ -197,7 +197,10 @@ export class ProjectionView extends ItemView {
     if (this.acknowledgedPage === page) return;
     if (this.port && this.session?.searchChannel) {
       this.port.postMessage({ channel: this.session.searchChannel, type: "html-studio-deck-go", page });
-      if (!this.syncTimer) this.syncTimer = this.timerWindow.setTimeout(() => {
+      // The bridge can connect while a large document is still streaming.
+      // Initial loading has its own size-aware deadline; only time out a
+      // stalled page change after the document has loaded and been verified.
+      if (this.loaded && this.verified && !this.syncTimer) this.syncTimer = this.timerWindow.setTimeout(() => {
         this.syncTimer = 0;
         if (this.acknowledgedPage !== this.desiredPage) this.fail();
       }, 3_000);
@@ -256,7 +259,8 @@ export class ProjectionView extends ItemView {
   }
 
   private checkReady(): void {
-    if (!this.loaded || !this.verified || !this.port || this.acknowledgedPage !== this.desiredPage) return;
+    if (!this.loaded || !this.verified || !this.port) return;
+    if (this.acknowledgedPage !== this.desiredPage) { this.syncPage(this.desiredPage); return; }
     this.ready = true;
     this.timerWindow.clearTimeout(this.timeout);this.timeout = 0;
     this.message?.addClass("is-hidden");

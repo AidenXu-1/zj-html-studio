@@ -278,6 +278,7 @@ function parseTag(
   let typeAttribute: string | undefined;
   let closed = false;
   let declarativeShadowRootMode: "closed" | "open" | null = null;
+  let hasShadowRootMode = false;
 
   while (position < context.limit) {
     position = skipWhitespace(context, position);
@@ -319,10 +320,11 @@ function parseTag(
       if (
         name === "template"
         && attributeName === "shadowrootmode"
-        && (attributeValue?.toLocaleLowerCase() === "closed"
-          || attributeValue?.toLocaleLowerCase() === "open")
+        && !hasShadowRootMode
       ) {
-        declarativeShadowRootMode = attributeValue.toLocaleLowerCase() as "closed" | "open";
+        hasShadowRootMode = true;
+        const mode = attributeValue?.toLowerCase();
+        if (mode === "closed" || mode === "open") declarativeShadowRootMode = mode;
       }
       if (
         collectScriptSemantics
