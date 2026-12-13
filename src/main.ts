@@ -1,3 +1,5 @@
+import { registerCourseFeedback } from "./presentation/course-feedback";
+import { registerCourseScripts } from "./presentation/course-script";
 import { FileSystemAdapter, Notice, Plugin } from "obsidian";
 import { shell } from "electron";
 import { registerHtmlEmbedExtensions } from "./embed/embed-registry";
@@ -82,6 +84,8 @@ export default class HtmlStudioPlugin extends Plugin {
     });
 
     this.presenter = this.addChild(new Presenter(this));
+    registerCourseFeedback(this);
+    registerCourseScripts(this);
     this.registerView(HTML_PREVIEW_VIEW_TYPE, leaf => new HtmlPreviewView(leaf, this));
     this.registerExtensions(["html", "htm"], HTML_PREVIEW_VIEW_TYPE);
     this.addSettingTab(new HtmlStudioSettingTab(this.app, this));

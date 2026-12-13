@@ -5,6 +5,7 @@ import type { PreviewDocumentLoadTicket, PreviewSessionProbeResult } from "../sr
 import { HtmlPreviewView } from "../src/view/html-preview-view";
 import { observePreviewInset } from "../src/view/preview-inset";
 
+vi.mock("../src/presentation/course-workspace", () => ({ CourseWorkspace: class {} }));
 vi.mock("obsidian", () => ({ TFile: class {}, FileView: class {}, Modal: class {}, Notice: class {} }));
 vi.mock("electron", () => ({ shell: {} }));
 vi.mock("../src/view/preview-inset", () => ({ observePreviewInset: vi.fn(() => ({ update: vi.fn(), stop: vi.fn() })) }));

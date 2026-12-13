@@ -1,6 +1,6 @@
 {
   "name": "zj-html-studio",
-  "version": "0.4.25",
+  "version": "0.5.5",
   "private": true,
   "description": "Preview local HTML, follow slide notes, present in a separate window, and embed pages with scoped resources.",
   "main": "dist/main.js",
@@ -18,6 +18,8 @@
     "test:obsidian:search": "node tests/runtime/search-regression.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run build && npm run release:check",
     "version": "node scripts/version-bump.mjs && git add manifest.json versions.json",
+    "test:obsidian:course": "node tests/runtime/course-workspace.mjs",
+    "test:obsidian:fit": "node tests/runtime/course-fit.mjs",
     "test:obsidian:lecture": "node tests/runtime/lecture-editor-regression.mjs",
     "test:obsidian:page-info": "node tests/runtime/single-page-diagnostics.mjs",
     "test:obsidian:resource-access": "node tests/runtime/default-opening.mjs",

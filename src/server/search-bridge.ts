@@ -11,6 +11,9 @@ export interface SearchBridgeMessage {
   documentRevision?: string;
   deck?: DeckState | null;
   page?: number;
+  fragment?: number;
+  videos?: DeckState["videos"];
+  held?: boolean;
   countComplete?: boolean;
   countReliable?: boolean;
   current?: number;
@@ -32,6 +35,7 @@ export interface SearchBridgeMessage {
   truncatedReason?: "active-time" | "characters" | "document-size" | "dom-changed" | "matches" | "nodes" | "wall-time" | "unloaded-pages";
   type:
     | "html-studio-deck-go"
+    | "html-studio-audience-detail"
     | "html-studio-fullscreen-exit"
     | "html-studio-page-state"
     | "html-studio-page-state-request"
@@ -257,9 +261,9 @@ function searchBridgeRuntime(
     while (walker.nextNode()) {
       if (++visited > 15_000 || (visited % 100 === 0 && nativeNow() - started > 12)) return null;
       const element = walker.currentNode as Element;
-      const id = nativeApply(nativeGetAttribute, element, ["id"]);
       const className = nativeApply(nativeGetAttribute, element, ["class"]);
-      if (!className?.split(/\s+/).includes("slide")) continue;
+      if (!className || !/(?:^|\s)slide(?:\s|$)/.test(className)) continue;
+      const id = nativeApply(nativeGetAttribute, element, ["id"]);
       if (!id && stage && viewport && stage.parentElement === viewport && element.parentElement === stage) {
         ordered.push(element);
         if (ordered.length > 500) return null;
@@ -333,12 +337,72 @@ function searchBridgeRuntime(
     if (legacy && legacy.elements.every(element => element !== null && nativeNumberedPages.has(element))) return null;
     return legacy ?? adapter;
   };
-  const readDeckState = (): DeckState | null => readDeckSnapshot()?.state ?? null;
+  const VideoElement = HTMLVideoElement;
+  const videoPlay = HTMLMediaElement.prototype.play;
+  const videoPause = HTMLMediaElement.prototype.pause;
+  const videosOf = (deck: DeckSnapshot): HTMLVideoElement[] => {
+    const slide = deck.elements[deck.state.current - 1];
+    if (!slide) return [];
+    const nodes = nativeCreateTreeWalker(slide, NodeFilter.SHOW_ELEMENT);
+    const videos: HTMLVideoElement[] = [];
+    let count = 0;
+    while (nodes.nextNode()) {
+      if (++count > 2_000) return [];
+      if (nativeIsPrototypeOf(VideoElement.prototype, nodes.currentNode)) videos.push(nodes.currentNode as HTMLVideoElement);
+      if (videos.length > 8) return [];
+    }
+    return videos;
+  };
+  const readDeckState = (): DeckState | null => {
+    const deck = readDeckSnapshot();
+    if (!deck) return null;
+    try {
+      const videos = videosOf(deck);
+      if (videos.length) deck.state.videos = videos.map(video => ({
+        time: Math.round(video.currentTime * 1000) / 1000,
+        playing: !video.paused && !video.ended, rate: Number(video.playbackRate)
+      }));
+    } catch { /* A custom player may not expose standard media properties. */ }
+    return deck.state;
+  };
+  // Independent output never receives selectors, URLs, HTML, mouse events or notes.
+  // Apply numeric positions only to videos already on that exact rendered page.
+  let audienceVideos: HTMLVideoElement[] = [];
+  const pauseAudience = (): void => {
+    for (const video of audienceVideos) nativeApply(videoPause, video, []);
+    audienceVideos = [];
+  };
+  const applyAudienceDetail = (data: Partial<SearchBridgeMessage>): void => {
+    if (!allowDynamicPageScripts) return;
+    if (data.held) { pauseAudience(); return; }
+    const deck = readDeckSnapshot();
+    if (!deck || deck.state.current !== data.page) return;
+    if (deck.navigation === "adapter" && typeof data.fragment === "number" && Number.isSafeInteger(data.fragment)
+      && data.fragment >= -1 && data.fragment < 500 && deck.state.fragment !== data.fragment) {
+      deck.goToFragment?.(data.fragment);
+    }
+    const videos = videosOf(deck);
+    if (!data.videos || !videos.length || data.videos.length !== videos.length) { pauseAudience(); return; }
+    for (const video of audienceVideos) if (!videos.includes(video)) nativeApply(videoPause, video, []);
+    audienceVideos = videos;
+    for (const [index, video] of videos.entries()) {
+      const state = data.videos[index]!;
+      video.muted = true;
+      if (!state.playing && !video.paused) nativeApply(videoPause, video, []);
+      if (video.playbackRate !== state.rate) video.playbackRate = state.rate;
+      if (Math.abs(video.currentTime - state.time) > (state.playing ? .35 : .025)) video.currentTime = state.time;
+      if (state.playing && video.paused) {
+        void nativeApply(videoPlay, video, []).catch(() => {
+          // Autoplay can be blocked. Retain the latest requested still frame.
+        });
+      }
+    }
+  };
   let deckNavigationRun = 0;
   let readingRestoreRun = 0;
-  const navigateDeckTo = async (target: number, stillCurrent: () => boolean = () => true): Promise<void> => {
+  let hashChanges = 0;
+  const navigateDeckTo = async (target: number, stillCurrent: () => boolean = () => true, initial = readDeckSnapshot()): Promise<void> => {
     const run = ++deckNavigationRun;
-    const initial = readDeckSnapshot();
     if (!initial || !Number.isSafeInteger(target) || target < 1 || target > initial.state.pages.length) return;
     if (initial.navigation === "observe") return;
     if (initial.navigation === "hash") {
@@ -350,28 +414,57 @@ function searchBridgeRuntime(
     // time for that bounded journey while retaining a short stalled-step limit.
     const deadline = nativeNow() + Math.min(12_000, Math.max(2_400, Math.abs(target - initial.state.current) * 750 + 1_000));
     let first = true;
+    let shortcut = "";
+    // Neither the command check nor the acknowledged step yields before the
+    // next decision. Reuse that observation only within this synchronous turn.
+    let deck: DeckSnapshot = initial;
     while (run === deckNavigationRun && stillCurrent() && nativeNow() < deadline) {
-      const deck = readDeckSnapshot();
-      if (!deck || deck.navigation === "observe" || deck.navigation === "hash" || deck.state.pages.length !== initial.state.pages.length) return;
+      if (deck.navigation === "observe" || deck.navigation === "hash" || deck.state.pages.length !== initial.state.pages.length) return;
       const current = deck.state.current;
       if (current === target) return;
       let key = target > current ? "ArrowRight" : "ArrowLeft";
       if (first && target - 1 < Math.abs(target - current)) key = "Home";
       if (first && deck.state.pages.length - target < Math.min(target - 1, Math.abs(target - current))) key = "End";
+      const probe = first && deck.navigation === "adapter" && deck.stepOnly && Math.abs(target - current) > 2;
+      const beforeHash = probe ? location.hash : "";
+      const beforeEvents = hashChanges;
+      const jumping = shortcut;
+      shortcut = "";
       first = false;
-      if (deck.navigation === "adapter") deck.go?.(target);
+      if (jumping) location.hash = jumping;
+      else if (deck.navigation === "adapter") deck.go?.(target);
       else nativeApply(nativeDispatchEvent, document, [new NativeKeyboardEvent("keydown", { key, bubbles: true, cancelable: true })]);
+      // Some numbered decks drive their buttons through hashchange. A long
+      // sequence of button clicks can exhaust the browser's navigation limit.
+      // Only consider a URL change that precedes the actual slide change.
+      const numbered = probe && location.hash !== beforeHash ? readLegacyDeckSnapshot() : null;
       // Yield between author-controlled steps and stop if the author ignores a key.
       const stepDeadline = Math.min(deadline, nativeNow() + (deck.navigation === "adapter" ? 700 : 240));
-      let changed = false;
+      let changed: DeckSnapshot | null = null;
       do {
         await new NativePromise<void>(resolve => nativeSetTimeout(resolve, 0));
         if (run !== deckNavigationRun || !stillCurrent()) return;
         const next = readDeckSnapshot();
-        if (next && next.state.current !== current) { changed = true; break; }
+        if (next && next.state.current !== current) { changed = next; break; }
         await new NativePromise<void>(resolve => nativeSetTimeout(resolve, 20));
       } while (nativeNow() < stepDeadline);
-      if (!changed) return;
+      if (!changed) {
+        // A URL alone never acknowledges a slide. If the shortcut had no
+        // effect, continue with the author's buttons without trying it again.
+        if (!jumping || run !== deckNavigationRun || !stillCurrent()) return;
+        const retry = readDeckSnapshot();
+        if (retry?.navigation !== "adapter" || !retry.stepOnly || retry.state.current !== current) return;
+        deck = retry;
+        continue;
+      }
+      if (numbered?.navigation === "hash" && numbered.state.current === current && hashChanges === beforeEvents + 1
+        && changed.navigation === "adapter" && changed.stepOnly && changed.state.current === current + Math.sign(target - current)
+        && numbered.state.pages[changed.state.current - 1]?.hash === location.hash
+        && numbered.elements.length === deck.elements.length
+        && numbered.elements.every((el, i) => el === deck.elements[i] && el === changed.elements[i])) {
+        shortcut = numbered.state.pages[target - 1]!.hash;
+      }
+      deck = changed;
     }
   };
   const sendState = (type: SearchBridgeMessage["type"] = "html-studio-page-state", deck = readDeckState()): void => {
@@ -1192,14 +1285,18 @@ function searchBridgeRuntime(
   const onMessage = (event: MessageEvent<unknown>): void => {
     const data = event.data as Partial<SearchBridgeMessage> & { direction?: string };
     if (!data || data.channel !== channel) return;
+    if (data.type === "html-studio-audience-detail") {
+      try { applyAudienceDetail(data); }
+      catch { /* Unsupported video controllers must not break page sync. */ }
+      return;
+    }
     if (data.type === "html-studio-deck-go") {
+      if (audienceVideos.length && data.page !== lastStableDeck?.current) pauseAudience();
       pendingExplicitSearch = null;
       readingRestoreRun += 1;
-      const deck = readDeckState();
-      if (!deck || !Number.isSafeInteger(data.page) || data.page! < 1 || data.page! > deck.pages.length) return;
-      const target = deck.pages[data.page! - 1];
-      if (!target) return;
-      void navigateDeckTo(data.page!).then(() => sendState(), () => sendState());
+      const deck = readDeckSnapshot();
+      if (!deck || !Number.isSafeInteger(data.page) || data.page! < 1 || data.page! > deck.state.pages.length) return;
+      void navigateDeckTo(data.page!, undefined, deck).then(() => sendState(), () => sendState());
       return;
     }
     if (data.type === "html-studio-page-state-restore") {
@@ -1287,7 +1384,10 @@ function searchBridgeRuntime(
     originalReplaceState(...args);
     notifyStateChange();
   };
-  addEventListener("hashchange", notifyStateChange);
+  addEventListener("hashchange", event => {
+    if (event.isTrusted) hashChanges++;
+    notifyStateChange();
+  });
   addEventListener("popstate", notifyStateChange);
   addEventListener("scroll", () => {
     if (scrollTimer) return;
@@ -1298,6 +1398,18 @@ function searchBridgeRuntime(
   }, { passive: true });
   addEventListener("input", invalidateSearch, true);
   addEventListener("change", invalidateSearch, true);
+  if (allowDynamicPageScripts) {
+    let lastProgress = 0;
+    const mediaChanged = (event: Event): void => {
+      if (!(event.target instanceof VideoElement)) return;
+      if (event.type === "timeupdate" && nativeNow() - lastProgress < 2_000) return;
+      lastProgress = nativeNow();
+      scheduleDeckState();
+    };
+    for (const type of ["play", "pause", "seeked", "ratechange", "ended", "timeupdate"]) {
+      addEventListener(type, mediaChanged, true);
+    }
+  }
   addEventListener("animationend", () => { invalidateSearch(); scheduleDeckState(); }, true);
   addEventListener("transitionend", () => { invalidateSearch(); scheduleDeckState(); }, true);
   addEventListener("pagehide", () => {

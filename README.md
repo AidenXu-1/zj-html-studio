@@ -23,11 +23,25 @@ For reliable cross-window tab moves, use the current full Obsidian installer. Th
 - Switch to read-only source, refresh manually, or reload automatically when referenced files change.
 - Use **Fullscreen** on your computer. **Esc** returns to the original tab and page.
 
-The toolbar contains Preview/Source, zoom, search, refresh, fullscreen, notes, presentation, and More. Less frequent actions include Open in browser, Locate source file, Page information and issues, Page permissions, and automatic reload. Narrow panes move hidden actions into More without duplicating them.
+Recognized decks get Prepare and Teach controls. Ordinary HTML keeps Preview and Source. Zoom, search, refresh, fullscreen, notes, presentation, and More are available in the toolbar. Less frequent actions include Open in browser, Locate source file, Page information and issues, Page permissions, and automatic reload. Narrow panes move hidden actions into More without duplicating them.
+
+## Prepare and teach
+
+In **备课** (Prepare), record suggestions below each slide. Edit a name or suggestion directly. Drag the divider to adjust the panel height.
+
+1. Choose **原稿优化** (edit the original, the default) or **创建新版** (create a separate copy). This changes the instructions in the prompt.
+2. Click **全部发给AI** to copy all recorded suggestions to the clipboard. Use **先改这些** to select suggestions across slides for copying or Markdown export. The prompt includes page numbers, authors and a request for a separate change report. It excludes your speaking notes, private cues and unfinished drafts.
+3. Paste the prompt into your preferred AI tool and provide the course files separately. The plugin does not contact an AI service or edit your HTML.
+
+To keep a backup, use **… → 导出 Markdown** to save all suggestions and unfinished drafts in **讲义库**. **清空全部意见** clears both for this course. Deleting or clearing suggestions cannot be undone.
+
+Use **关联讲稿** to select a UTF-8 Markdown or TXT file in the vault (up to 512 KB and 2,000 lines). Check the suggested page boundaries before editing. Changes write back to the linked file. If another editor changes it, export a copy of your draft before reconciling the versions. Local storage holds manuscript associations, page mappings, unsaved manuscript drafts, feedback and private cues for this vault.
+
+**讲课** (Teach) hides feedback and offers a timer and optional next-page notes. During projection, preparing, searching and viewing source pause audience navigation. Click **投到这页** to resume. Share only the presentation window.
 
 ## Edit slide notes
 
-Click **讲义** (Notes) to write directly in the right sidebar, alongside Obsidian's outline. Click a paragraph to edit it; inactive blocks render as Markdown. Changes save automatically, with drafts retained if saving fails.
+Write directly in the right pane of a deck. On ordinary pages, click **讲义** (Notes) to open it. Click a paragraph to edit it; inactive blocks render as Markdown. Changes save automatically, with drafts retained if saving fails.
 
 Each course uses one ordinary Markdown note. Opening a course or its sidebar does **not** create an empty file. The first non-empty edit creates a note in the managed **讲义库** folder. You can associate an existing note from the sidebar menu; it stays in its original location. Use second-level headings to separate pages:
 
@@ -56,7 +70,7 @@ Notes follow recognized slides. The bottom field accepts a page number; its menu
 
 Without an independent display, the presentation window stays available to move manually. Double-click its course area or use its fullscreen action. Meeting software can share this window separately. Esc in the output exits that window's fullscreen. On macOS, presentation uses fullscreen on the selected display without moving the main workspace into another fullscreen Space.
 
-Decks with reliable controls, including supported Reveal, Swiper, and generic slide structures, use a separate page-synchronized course session. That session lays out the original HTML for the audience window, independently of Obsidian's sidebars and local preview zoom. Page-synchronized output does not synchronize video position or form state.
+Decks with reliable controls, including supported Reveal, Swiper, and generic slide structures, use a separate page-synchronized course session. That session lays out the original HTML for the audience window, independently of Obsidian's sidebars and local preview zoom. It can follow supported Reveal fragments and standard video playback. Form state and custom players can differ. Choose **投屏跟随课件画面** in More before presenting to use picture output instead.
 
 HTML without reliable navigation uses a live picture of the visible course region. The picture pauses when the source is hidden or covered, and resumes when visible. Picture output preserves the source region's aspect ratio and excludes notes and the desktop. Audio continues on the computer. This mode is for teaching, not high-frame-rate video sharing.
 
@@ -81,7 +95,7 @@ Without dimensions, the embed uses the note width and a 480px height. One number
 - **Vault file enumeration:** locates and maintains course/notes associations. It does not automatically authorize HTML to read other notes.
 - **File access:** the entry HTML, common companion resources, and recognized references are allowed. Additional notes and data files require individual permission, valid only for that course session. Hidden files and Obsidian's configuration directory stay protected. Incomplete analysis never grants blanket vault access.
 - **Networking:** HTML can load online resources by default. Use More → Page permissions to restrict unfamiliar pages. Networking does not grant clipboard, camera, or microphone access.
-- **Clipboard:** copying an unsaved notes draft writes only after you request it. HTML clipboard writing requires a separate permission. The plugin does not read clipboard contents.
+- **Clipboard:** copying suggestions or an unsaved notes draft writes only after you request it. HTML clipboard writing requires a separate permission. The plugin does not read clipboard contents.
 - **Restricted modes:** safe reading disables user scripts. Local interaction blocks common HTTP requests and remote resources, but navigation and WebRTC can still make network connections. It is not an offline guarantee.
 - **Storage:** preferences and relative course/notes associations use the plugin's `data.json`. Notes stay in ordinary Markdown and are never sent to the course or output. Diagnostics store paths and reasons, not page body text.
 

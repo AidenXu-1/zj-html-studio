@@ -4,6 +4,7 @@ import type HtmlStudioPlugin from "../src/main";
 import type { SearchBridgeMessage } from "../src/server/search-bridge";
 import { HtmlPreviewView } from "../src/view/html-preview-view";
 
+vi.mock("../src/presentation/course-workspace", () => ({ CourseWorkspace: class {} }));
 vi.mock("obsidian", () => ({ TFile: class {}, FileView: class {}, Modal: class {}, Notice: class {} }));
 vi.mock("electron", () => ({ shell: {} }));
 

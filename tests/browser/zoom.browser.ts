@@ -5,6 +5,7 @@ import { HtmlPreviewView } from "../../src/view/html-preview-view";
 import { unobscuredCourseRect } from "../../src/presentation/picture-projection";
 import { FIXED_CANVAS_HTML } from "../fixtures/fixed-canvas";
 
+vi.mock("../../src/presentation/course-workspace", () => ({ CourseWorkspace: class {} }));
 vi.mock("obsidian", () => ({ TFile: class {}, FileView: class {}, Modal: class {}, Notice: class {} }));
 vi.mock("electron", () => ({ shell: {} }));
 
