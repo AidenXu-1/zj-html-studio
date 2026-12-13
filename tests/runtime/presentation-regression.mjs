@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { clickInPreview } from "./click-in-preview.mjs";
 
 const vaultPath = process.env.HTML_STUDIO_TEST_VAULT;
 assert.ok(vaultPath && path.isAbsolute(vaultPath), "Set HTML_STUDIO_TEST_VAULT to a disposable test vault");
@@ -48,7 +49,7 @@ const run = async (name, fn) => {
     const state = await main.evaluate(() => {
       const p = app.plugins.plugins["zj-html-studio"].presenter;
       const s = p.source;
-      return {page:p.context?.deck.current,bridge:s?.searchBridgeReady,ownerBound:s?.windowEventCleanup?.has(s.contentEl.win),ownerMain:s?.contentEl.win===window,windows:s?.windowEventCleanup?.size,frameTitle:s?.activeIframe?.title,note:document.querySelector(".html-studio-lecture input")?.value};
+      return {page:p.context?.deck.current,bridge:s?.searchBridgeReady,ownerBound:s?.windowEventCleanup?.has(s.contentEl.win),ownerMain:s?.contentEl.win===window,windows:s?.windowEventCleanup?.size,frameTitle:s?.activeIframe?.title,note:p.source?.contentEl.querySelector(".html-studio-lecture input")?.value};
     });
     results.push({ name, passed: false, error: error.stack || String(error),state });
   }
@@ -79,8 +80,8 @@ const jump = page => main.evaluate(page => app.plugins.plugins["zj-html-studio"]
 const matching = async (page, projected = false) => {
   await main.waitForFunction(({ page, projected }) => {
     const p = app.plugins.plugins["zj-html-studio"].presenter;
-    return p.context?.deck.current === page && document.querySelector(".html-studio-lecture input")?.value === String(page)
-      && document.querySelector(".html-studio-lecture")?.textContent.includes(`NOTE_${page}`)
+    return p.context?.deck.current === page && p.source?.contentEl.querySelector(".html-studio-lecture input")?.value === String(page)
+      && p.source?.contentEl.querySelector(".html-studio-lecture")?.textContent.includes(`NOTE_${page}`)
       && (!projected || p.output?.ready && p.output.acknowledgedPage === page);
   }, { page, projected }, { timeout: 6000 });
 };
@@ -136,6 +137,8 @@ try {
     if (automaticFullscreen) {
       await output.waitForFunction(() => document.querySelector(".html-studio-projection")?.classList.contains("is-fullscreen"), null, { timeout: 6000 });
     } else {
+      // Reveal the controls if the output was idle while the deck loaded.
+      await output.mouse.move(90, 90);
       await output.getByRole("button", { name: "全屏演示", exact: true }).click();
     }
     await output.waitForFunction(() => document.querySelector(".html-studio-projection")?.classList.contains("is-fullscreen"));
@@ -202,7 +205,8 @@ try {
       await migrated(false);
       await matching(15);
       currentStep = "next in popout";
-      await popout.frameLocator(".html-studio-iframe").locator("#next").click();
+      const frame = popout.locator(".html-studio-iframe");
+      await clickInPreview(popout, frame, frame.contentFrame().locator("#next"));
       await matching(16);
       assert.equal(await actualPage(popout, ".html-studio-iframe"), "p16");
       const output = await start();

@@ -1,4 +1,4 @@
-import { FileView, Menu, Notice, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
+import { FileView, Menu, Notice, Scope, setIcon, type TFile, type WorkspaceLeaf } from "obsidian";
 import { shell } from "electron";
 import path from "node:path";
 import type HtmlStudioPlugin from "../main";
@@ -15,6 +15,7 @@ import type {
   PreviewSessionProbeResult
 } from "../server/preview-server";
 import type { SearchBridgeMessage } from "../server/search-bridge";
+import { CourseWorkspace } from "../presentation/course-workspace";
 import { PageMenu } from "./page-menu";
 import { BrowserOpenModal } from "../ui/browser-open-modal";
 import {
@@ -145,6 +146,10 @@ export class HtmlPreviewView extends FileView {
   private diagnosticsRenderFrame: { owner: Window; id: number } | null = null;
   private fullscreenButton: HTMLButtonElement | null = null;
   private projectionButton: HTMLButtonElement | null = null;
+  private classroom: CourseWorkspace | null = null;
+  private requestedNotes = false;
+  private followPicture = false;
+  private toolbar: HTMLElement | null = null;
   private lectureButton: HTMLButtonElement | null = null;
   private deckState: DeckState | null = null;
   private documentRevision: string | null = null;
@@ -223,6 +228,10 @@ export class HtmlPreviewView extends FileView {
   }
 
   override async onOpen(): Promise<void> {
+    this.scope = new Scope(this.app.scope);
+    this.scope.register(["Mod"], "b", () => {
+      return this.classroom?.formatBold() ? false : undefined;
+    });
     this.unregisterPresentationSource = this.plugin.presenter.registerSource(this);
     this.unregisterAutoReloadListener = this.plugin.registerAutoReloadListener(() => this.updateToolbarState());
     this.unregisterScopeModeListener = this.plugin.registerScopeModeListener(change => (
@@ -248,7 +257,11 @@ export class HtmlPreviewView extends FileView {
       // Chromium can leave an adopted iframe attached to its old, destroyed
       // execution context. Recreate it in the destination document and restore
       // the last verified page through a fresh, session-checked bridge.
-      if (this.activeIframe && this.iframeOwnerWindow !== win) this.renderIframe();
+      if (this.activeIframe && this.iframeOwnerWindow !== win) {
+        this.requestedNotes = Boolean(this.classroom);
+        this.releaseClassroom();
+        this.renderIframe();
+      }
       this.scheduleDiagnosticsRender();
     }));
     this.registerEvent(this.app.workspace.on("layout-change", () => {
@@ -320,6 +333,8 @@ export class HtmlPreviewView extends FileView {
   }
 
   override async onLoadFile(file: TFile): Promise<void> {
+    this.followPicture = false;
+    this.requestedNotes = false;
     this.approvedResourceFiles = [];
     this.windowRestoreState = null;
     this.deckState = null;
@@ -378,6 +393,7 @@ export class HtmlPreviewView extends FileView {
       this.pendingSourceReadingState = null;
     }
     this.releaseSourceContent();
+    this.releaseClassroom();
     this.contentEl.empty();
     this.contentEl.addClass("html-studio-view");
     this.renderShell();
@@ -455,12 +471,14 @@ export class HtmlPreviewView extends FileView {
   }
 
   override async onUnloadFile(_file: TFile): Promise<void> {
+    this.releaseClassroom();
     this.plugin.presenter.sourceStopped(this);
     this.cancelActiveLoad();
     await this.cleanupSession();
   }
 
   override async onClose(): Promise<void> {
+    this.releaseClassroom();
     this.searchPageMenu?.destroy();
     this.unregisterPresentationSource?.();
     this.unregisterPresentationSource = null;
@@ -483,7 +501,8 @@ export class HtmlPreviewView extends FileView {
   }
 
   getProjectionElement(): HTMLIFrameElement | null {
-    return this.viewMode === "preview" && this.getLectureContext() ? this.getPreviewIframe() : null;
+    // Source mode keeps this same frame alive. Hidden frames cannot be captured.
+    return this.getLectureContext() ? this.getPreviewIframe() : null;
   }
 
   getPresentationContext(): PresentationContext | null {
@@ -538,18 +557,83 @@ export class HtmlPreviewView extends FileView {
     return true;
   }
 
+  openClassroom(focus = true): boolean {
+    if (!this.file) return false;
+    if (this.classroom) {
+      if (focus) this.classroom.expand(true);
+      return true;
+    }
+    this.requestedNotes = true;
+    this.updatePresentationControls();
+    return true;
+  }
+
+  private releaseClassroom(): void {
+    this.contentEl.removeClass("hs-course-waiting", "hs-deck-fit");
+    if (!this.classroom) return;
+    this.classroom?.destroy();
+    this.classroom = null;
+    this.configureLectureButton(false);
+  }
+
+  private configureLectureButton(course: boolean): void {
+    const button = this.lectureButton;
+    if (!button) return;
+    const label = course ? "展开讲稿" : "讲义";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.toggleClass("html-studio-icon-tool", !course);
+    const icon = button.querySelector<HTMLElement>("span:first-child");
+    if (icon) setIcon(icon, course ? "panel-right-open" : "notebook-pen");
+    button.querySelector("span:last-child")?.setText(label);
+    if (course) this.moreButton?.after(button);
+    else {
+      button.removeAttribute("aria-expanded");
+      this.projectionButton?.before(button);
+    }
+  }
+
+  private syncClassroom(): void {
+    if (!this.toolbar || !this.file) return;
+    const presenter = this.plugin.presenter;
+    const context = presenter.source === this ? presenter.lectureContext : this.getLectureContext();
+    if (!context) {
+      if (this.classroom) this.contentEl.addClass("hs-course-waiting");
+      return;
+    }
+    if (this.contentEl.hasClass("hs-course-waiting")) this.contentEl.removeClass("hs-course-waiting");
+    const daily = !this.deckState;
+    // Only identified slide decks get a stable presentation viewport. Opening
+    // notes on a scrolling web page must never force it onto a slide.
+    this.contentEl.toggleClass("hs-deck-fit", !daily);
+    if (!this.classroom && (this.requestedNotes || !daily)) {
+      this.configureLectureButton(true);
+      this.classroom = new CourseWorkspace(this.contentEl, this.plugin, this, this.file, this.toolbar, () => {
+        if (this.searchBar?.hasClass("is-open")) this.closeSearch();
+        if (this.viewMode === "source") void this.toggleViewMode();
+      }, () => !this.deckState, () => {
+        this.requestedNotes = false;
+        this.releaseClassroom();
+        this.lectureButton?.focus();
+      });
+    }
+    this.classroom?.update(context);
+  }
+
   updatePresentationControls(): void {
     if (!this.projectionButton) return;
+    this.syncClassroom();
     const projecting = this.plugin.presenter.output?.source === this;
     const context = this.getPresentationContext();
     this.projectionButton.disabled = !projecting && (this.viewMode === "source" || !context);
     const label = projecting ? "结束投屏" : "投屏演示";
     const text = this.projectionButton.querySelector("span:last-child");
-    text?.setText(label);
-    this.projectionButton.setAttribute("aria-label", label);
+    if (text && text.textContent !== label) text.setText(label);
+    if (this.projectionButton.getAttribute("aria-label") !== label) this.projectionButton.setAttribute("aria-label", label);
     this.projectionButton.toggleClass("is-active", projecting);
-    this.projectionButton.title = projecting ? "结束投屏，本机保留当前课件页码和讲义"
-      : context ? "从当前页打开独立投屏窗口，本机保留课件和讲义" : "课件加载完成后即可投屏";
+    const help = projecting ? "结束投屏，本机保留当前课件页码和讲稿"
+      : context ? "从当前页打开独立投屏窗口，本机保留课件和讲稿" : "课件加载完成后即可投屏";
+    if (this.projectionButton.title !== help) this.projectionButton.title = help;
     if (this.lectureButton) this.lectureButton.disabled = !this.file;
   }
 
@@ -594,13 +678,14 @@ export class HtmlPreviewView extends FileView {
 
   private renderShell(): void {
     const toolbar = this.contentEl.createDiv({ cls: "html-studio-toolbar" });
+    this.toolbar = toolbar;
     const tabs = toolbar.createDiv({ cls: "html-studio-view-tabs", attr: { "aria-label": "查看方式" } });
     this.previewTabButton = this.createToolbarButton(tabs, "panels-top-left", "预览", () => {
       if (this.viewMode !== "preview") void this.toggleViewMode();
     });
     this.previewTabButton.addClass("html-studio-preview-tab");
     this.viewToggleButton = this.createToolbarButton(tabs, "code-2", "源码", () => {
-      if (this.viewMode !== "source") void this.toggleViewMode();
+      if (this.classroom || this.viewMode !== "source") void this.toggleViewMode();
     });
     this.viewToggleButton.addClass("html-studio-view-toggle");
 
@@ -620,10 +705,13 @@ export class HtmlPreviewView extends FileView {
     this.lectureButton = this.createToolbarButton(right, "notebook-pen", "讲义", () => {
       void this.plugin.presenter.showNotes(true, this);
     });
-    this.lectureButton.addClass("html-studio-icon-tool");
+    this.lectureButton.addClass("html-studio-icon-tool", "hs-lecture-toggle");
     this.projectionButton = this.createToolbarButton(right, "presentation", "投屏演示", () => {
       if (this.plugin.presenter.output?.source === this) this.plugin.presenter.stopProjection();
-      else void this.plugin.presenter.startProjection(this);
+      else {
+        this.classroom?.mode(true, true);
+        void this.plugin.presenter.startProjection(this, this.followPicture);
+      }
     });
     this.projectionButton.addClass("html-studio-projection-button");
     this.projectionButton.disabled = true;
@@ -1269,6 +1357,7 @@ export class HtmlPreviewView extends FileView {
     }
     const sourceReady = await this.loadSource();
     if (!sourceReady) return;
+    this.pauseForPrivateView();
     this.viewMode = "source";
     this.applyViewMode();
     this.updateToolbarState();
@@ -1453,6 +1542,12 @@ export class HtmlPreviewView extends FileView {
     else this.openSearch();
   }
 
+  private pauseForPrivateView(): void {
+    const presenter = this.plugin.presenter;
+    if (!this.classroom && presenter.output?.source === this) this.openClassroom(false);
+    if (this.classroom) presenter.holdProjection(this);
+  }
+
   private openSearch(): void {
     if (this.viewMode === "preview") {
       if (!this.session?.searchChannel) {
@@ -1464,6 +1559,7 @@ export class HtmlPreviewView extends FileView {
         return;
       }
     }
+    this.pauseForPrivateView();
     this.searchBar?.addClass("is-open");
     this.searchBar?.removeAttribute("aria-hidden");
     this.searchBar?.removeAttribute("inert");
@@ -1508,6 +1604,7 @@ export class HtmlPreviewView extends FileView {
       this.deferredPreviewSearch = { direction, targetPage };
       return;
     }
+    if (this.searchQuery) this.pauseForPrivateView();
     port.postMessage({
       channel,
       direction,
@@ -2624,6 +2721,12 @@ export class HtmlPreviewView extends FileView {
     if (searchHidden) menu.addItem(item => item.setTitle("查找页面内容").setIcon("search").setDisabled(Boolean(this.searchButton?.disabled)).onClick(() => this.openSearch()));
     if (refreshHidden) menu.addItem(item => item.setTitle("刷新页面").setIcon("refresh-cw").setDisabled(!this.session).onClick(() => this.refreshPreview()));
     if (searchHidden || refreshHidden) menu.addSeparator();
+    const context = this.getPresentationContext();
+    if (context && !context.picture && this.plugin.presenter.output?.source !== this) {
+      menu.addItem(item => item.setTitle("投屏跟随课件画面").setIcon("monitor-play").setChecked(this.followPicture)
+        .onClick(() => { this.followPicture = !this.followPicture; }));
+      menu.addSeparator();
+    }
     menu.addItem(item => item.setTitle("在浏览器中打开…").setIcon("external-link").setDisabled(!this.session).onClick(() => { void this.promptBrowserOpen(); }));
     menu.addItem(item => item.setTitle("定位源文件").setIcon("folder-open").setDisabled(!this.file).onClick(() => { void this.plugin.revealActiveFile(); }));
     const count = this.diagnostics.length + this.suppressedDiagnostics;

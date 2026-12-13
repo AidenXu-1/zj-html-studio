@@ -92,6 +92,11 @@ export class LectureStore {
     this.timers.set(draft, win.setTimeout(() => { this.timers.delete(draft); void this.save(draft); }, 500));
   }
 
+  unsavedPage(source: TFile): number | undefined {
+    return this.drafts.find(d => d.source === source && (d.dirty || d.saving))?.page
+      ?? this.recovered.find(d => d.source === source.path)?.page;
+  }
+
   save(draft: LectureDraft): Promise<void> {
     const timer = this.timers.get(draft);
     if (timer !== undefined) { this.plugin.app.workspace.containerEl.win.clearTimeout(timer); this.timers.delete(draft); }

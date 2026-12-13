@@ -4,7 +4,9 @@ export interface AdapterSnapshot {
   state: DeckState;
   elements: Array<Element | null>;
   navigation: "adapter" | "observe";
+  stepOnly?: boolean;
   go?: (page: number) => void;
+  goToFragment?: (fragment: number) => void;
 }
 
 /** Serialized into the isolated course frame. No imports or host objects at runtime. */
@@ -85,7 +87,7 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
       if (all.length >= 15_000 || (all.length % 100 === 0 && now() - started > 12)) return null;
       all.push(w.currentNode as Element);
     }
-    const revealRoots = all.filter(el => words(el).includes("reveal"));
+    const revealRoots = all.filter(el => /(?:^|\s)reveal(?:\s|$)/.test(get(el,"class")));
     const reveal = record((window as unknown as Record<string, unknown>).Reveal);
     try {
       if (revealRoots.length > 0) {
@@ -97,8 +99,22 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
           const valid = indices.every(i => i && Number.isInteger(i.h) && Number(i.h) >= 0 && Number(i.h) < 500
             && (i.v === undefined || Number.isInteger(i.v) && Number(i.v) >= 0 && Number(i.v) < 500));
           if (valid && call(reveal,"getTotalSlides") === slides.length) {
-            return snapshot("reveal",slides,slides.indexOf(current as Element)+1,
+            const deck = snapshot("reveal",slides,slides.indexOf(current as Element)+1,
               typeof reveal.slide === "function" ? page => { const i=indices[page-1]!; call(reveal,"slide",[i.h,i.v ?? 0]); } : undefined);
+            if (deck?.go) {
+              // Fragment positions are local to a Reveal slide, not extra pages.
+              const active = indices[deck.state.current - 1]!;
+              let fragment = active.f;
+              if (fragment === undefined) {
+                try { fragment = record(call(reveal, "getIndices"))?.f; }
+                catch { /* Some compatible controllers require a slide argument. */ }
+              }
+              if (typeof fragment === "number" && Number.isSafeInteger(fragment) && fragment >= -1 && fragment < 500) {
+                deck.state.fragment = fragment;
+                deck.goToFragment = step => { call(reveal, "slide", [active.h, active.v ?? 0, step]); };
+              }
+            }
+            return deck;
           }
         }
         return null;
@@ -137,7 +153,7 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
     } catch { return null; }
     // Numbered IDs describe order, not a working hash router. They may use
     // ordinary buttons; keep strict continuity before offering that adapter.
-    const numbered = all.filter(el => words(el).includes("slide") && /^(p|slide-)\d+$/i.test(get(el,"id")));
+    const numbered = all.filter(el => /(?:^|\s)slide(?:\s|$)/.test(get(el,"class")) && /^(p|slide-)\d+$/i.test(get(el,"id")));
     if (numbered.length) {
       const ids = numbered.map(el => /^(p|slide-)(\d+)$/i.exec(get(el,"id"))!);
       const first = Number(ids[0]![2]);
@@ -148,7 +164,7 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
     }
     const groups = new Map<Element,Element[]>();
     const isPage = (el: Element): boolean => el.tagName === "SECTION"
-      || words(el).some(c=>["slide","page","screen","slide-page","slidev-page"].includes(c)) || Boolean(get(el,"data-slide"));
+      || /(?:^|\s)(?:slide|page|screen|slide-page|slidev-page)(?:\s|$)/.test(get(el,"class")) || Boolean(get(el,"data-slide"));
     const add = (el: Element): void => {
       const parent=el.parentElement;
       if(!parent) return;
@@ -168,7 +184,13 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
     }
     const matches: Array<{list:Element[];current:number}> = [];
     for(const [parent,list] of groups){
-      if(list.length < 2 || list.length > 500 || !dominant(parent)) continue;
+      if (list.length < 2 || list.length > 500) continue;
+      // The legacy reader independently proved every numbered slide and one
+      // active page. A short slide can fill 50% of the preparation viewport but
+      // just 30% of the audience viewport. Keep the same author controls in both.
+      const sameNumberedDeck = validatedNumberedDeck && numbered.length === list.length
+        && list.every((element, index) => element === numbered[index]);
+      if (!sameNumberedDeck && !dominant(parent)) continue;
       const semantic = /(?:^|[\s_-])(deck|slides|presentation|stage|slidev)(?:$|[\s_-])/i.test(get(parent,"id")+" "+get(parent,"class"))
         || list.every(el => words(el).some(c => ["slide","slide-page","slidev-page"].includes(c)));
       if (!semantic) continue;
@@ -185,14 +207,9 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
     }
     if(matches.length!==1) return null;
     const {list,current}=matches[0]!;
-    const controls = all.filter(el=>["BUTTON","A"].includes(el.tagName) || get(el,"role")==="button");
-    const labels=(el:Element):string[]=>[get(el,"id"),get(el,"aria-label"),get(el,"title"),content(el)].map(s=>s.trim().toLowerCase());
-    const prev=controls.filter(el=>labels(el).some(s=>/^(prev|previous|prev-btn|prevbtn|previous slide|上一页|上一张|‹|←|❮)$/.test(s)));
-    const next=controls.filter(el=>labels(el).some(s=>/^(next|next-btn|nextbtn|next slide|下一页|下一张|›|→|❯)$/.test(s)));
     // Counters corroborate structure; conflicting fractions never invent pages.
     const counters = all.filter(el=>/^(page[-_]?counter|slide[-_]?counter|page[-_]?number|pagination)$/i.test(get(el,"id")));
     for(const el of counters){const m=/^(\d{1,3})\s*[/／]\s*(\d{1,3})$/.exec(content(el));if(m&&(Number(m[1])!==current||Number(m[2])!==list.length))return null;}
-    const links=list.map(el=>controls.find(link=>link.tagName==="A"&&get(el,"id")&&get(link,"href")==="#"+get(el,"id")));
     let direct: ((page: number) => void) | undefined;
     try {
       const author=record((window as unknown as Record<string,unknown>).__deck);
@@ -203,9 +220,26 @@ export function createDeckAdapters(): (validatedNumberedDeck?: boolean) => Adapt
         try { apply(show,author,[page-1]); } catch { /* An author error cannot acknowledge a page. */ }
       };
     } catch { /* Throwing author getters must not disable ordinary controls. */ }
-    const go=direct ?? (links.every(Boolean) ? (page:number)=>{apply(click,links[page-1]!,[]);}
-      : prev.length===1 && next.length===1 ? (page:number)=>{apply(click,page>current?next[0]!:prev[0]!,[]);} : undefined);
-    return snapshot("dom",list,current,go);
+    // Only inspect fallback controls if there is no validated direct jump.
+    // Index anchors once: an outline can have one control for every page.
+    if (direct) return snapshot("dom",list,current,direct);
+    const anchors = new Map<string, Element>();
+    const prev: Element[] = [], next: Element[] = [];
+    for (const el of all) {
+      if (el.tagName === "A") {
+        const href = get(el,"href");
+        if (!anchors.has(href)) anchors.set(href, el);
+      } else if (el.tagName !== "BUTTON" && get(el,"role") !== "button") continue;
+      const labels = [get(el,"id"),get(el,"aria-label"),get(el,"title"),content(el)].map(s=>s.trim().toLowerCase());
+      if (labels.some(s=>/^(prev|previous|prev-btn|prevbtn|previous slide|上一页|上一张|‹|←|❮)$/.test(s))) prev.push(el);
+      if (labels.some(s=>/^(next|next-btn|nextbtn|next slide|下一页|下一张|›|→|❯)$/.test(s))) next.push(el);
+    }
+    const links = list.map(el => { const id = get(el,"id"); return id ? anchors.get("#" + id) : undefined; });
+    if (links.every(Boolean)) return snapshot("dom",list,current,page=>{apply(click,links[page-1]!,[]);});
+    if (prev.length!==1 || next.length!==1) return snapshot("dom",list,current);
+    const deck = snapshot("dom",list,current,page=>{apply(click,page>current?next[0]!:prev[0]!,[]);});
+    if (deck) deck.stepOnly = true;
+    return deck;
   };
 }
 

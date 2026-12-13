@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { clickInPreview } from "./click-in-preview.mjs";
 
 const vault = process.env.HTML_STUDIO_TEST_VAULT;
 assert.ok(vault && path.isAbsolute(vault));
@@ -66,7 +67,9 @@ try {
   await open();
   assert.equal((await state()).mode, "standard");
   assert.equal(await main.locator(".html-studio-script-notice:visible").count(), 0);
-  await source().contentFrame().getByRole("button", { name: "测试交互" }).click();
+  const exercise = source().contentFrame().getByRole("button");
+  assert.equal(await exercise.innerText(), "测试交互");
+  await clickInPreview(main, source(), exercise);
   // Require the result of this single click, without retrying the action.
   await source().contentFrame().getByRole("button", { name: "交互正常" }).waitFor();
   assert.equal(await source().contentFrame().getByRole("button", { name: "交互正常" }).count(), 1);

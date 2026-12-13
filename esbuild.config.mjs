@@ -4,7 +4,10 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 
 const production = process.argv[2] === "production";
 const manifest = JSON.parse(await readFile("manifest.json", "utf8"));
-const styles = await readFile("styles.css", "utf8");
+const styles = (await Promise.all([
+  "styles.css", "src/presentation/course-workspace.css",
+  "src/presentation/course-feedback.css", "src/presentation/course-script.css"
+].map(file => readFile(file, "utf8")))).join("\n");
 
 await mkdir("dist", { recursive: true });
 await Promise.all([

@@ -32,7 +32,10 @@ const type = async text => {
   await main.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
   await main.keyboard.insertText(text);
 };
-const saved = () => sidebar().locator(".html-studio-lecture-save").filter({ hasText: /^已保存$/ }).waitFor();
+const saved = () => main.waitForFunction(() => {
+  const p = app.plugins.plugins["zj-html-studio"].presenter;
+  return !!p.notePath && !p.notes.unsavedPage(p.source.file);
+});
 const documentText = () => main.evaluate(async () => { const p = app.plugins.plugins["zj-html-studio"].presenter; return app.vault.read(app.vault.getAbstractFileByPath(p.notePath)); });
 let passed = false, notePath;
 try {
@@ -65,9 +68,9 @@ try {
   assert.match(await documentText(), /第十六页的独立提示/);
   checks.push("First edit creates one centrally managed Markdown note; fast 15 → 16 → 15 saves each page correctly");
 
-  const editState = () => main.evaluate(() => app.workspace.getLeavesOfType("html-studio-lecture")[0].view.editor.view.state.doc.toString());
+  const editState = () => main.evaluate(() => app.plugins.plugins["zj-html-studio"].presenter.source.classroom.rail.editor.view.state.doc.toString());
   const selectText = (from, to = from) => main.evaluate(({ from, to }) => {
-    const view = app.workspace.getLeavesOfType("html-studio-lecture")[0].view.editor.view;
+    const view = app.plugins.plugins["zj-html-studio"].presenter.source.classroom.rail.editor.view;
     view.dispatch({ selection: { anchor: from, head: to } }); view.focus();
   }, { from, to });
   const style = async label => {
@@ -102,7 +105,7 @@ try {
   const ime = await main.context().newCDPSession(main);
   await content().focus();
   await main.evaluate(() => {
-    const editor = app.workspace.getLeavesOfType("html-studio-lecture")[0].view.editor.view;
+    const editor = app.plugins.plugins["zj-html-studio"].presenter.source.classroom.rail.editor.view;
     editor.dispatch({ selection: { anchor: editor.state.doc.length } }); editor.focus();
   });
   await ime.send("Input.imeSetComposition", { text: "中文组合输入", selectionStart: 6, selectionEnd: 6 });
@@ -196,11 +199,8 @@ try {
   await sidebar().getByRole("button", { name: "重试保存" }).click(); await saved();
   checks.push("Concurrent changes to the same page are preserved and reported, with the unsaved sidebar draft retained");
 
-  await main.evaluate(async () => {
-    const leaves = app.workspace.getLeavesOfType("html-studio-lecture");
-    for (const leaf of leaves) leaf.detach();
-    await app.plugins.plugins["zj-html-studio"].presenter.showNotes();
-  });
+  await sidebar().getByRole("button", { name: "收起讲稿" }).click();
+  await main.locator(".hs-lecture-toggle:visible").click();
   await content().waitFor(); assert.match(await content().innerText(), /我的并发编辑/);
   assert.deepEqual(errors, []);
   checks.push("Closing and reopening the sidebar retains saved content without renderer errors");

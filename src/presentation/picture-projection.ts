@@ -93,6 +93,9 @@ export function unobscuredCourseRect(frame: HTMLIFrameElement): CaptureRect | nu
  * desktop image, lecture data, user files or page-controlled capture coordinates. */
 export class PictureProjection {
   private stopped=false;
+  private held=false;
+  private capturing=false;
+  private holdRevision=0;
   private timer=0;
   private revision=0;
   private observer: MutationObserver;
@@ -112,6 +115,16 @@ export class PictureProjection {
   }
 
   start(): void { void this.tick(); }
+
+  /** Keep the last image. Neither pending reads nor decoded frames can cross a hold. */
+  setHeld(held: boolean): void {
+    if (this.stopped || held === this.held) return;
+    this.held = held;
+    this.holdRevision++;
+    this.timerWindow.clearTimeout(this.timer);
+    if (!held && !this.capturing) void this.tick();
+  }
+
   stop(): void {
     this.stopped=true;
     this.timerWindow.clearTimeout(this.timer);
@@ -120,7 +133,9 @@ export class PictureProjection {
   }
 
   private async tick(): Promise<void> {
-    if(this.stopped) return;
+    if(this.stopped || this.held || this.capturing) return;
+    const holdRevision=this.holdRevision;
+    this.capturing=true;
     try {
       if(!this.valid() || this.frame.ownerDocument.defaultView !== this.sourceWindow) throw new Error("Course capture source changed");
       const wc=captureContents(this.sourceWindow, this.registry);
@@ -131,7 +146,7 @@ export class PictureProjection {
         const region=toCaptureRect(before,zoom);
         if(region){
           let image=await wc.capturePage(region,{stayHidden:true});
-          if(this.stopped) return;
+          if(this.stopped || holdRevision!==this.holdRevision) return;
           const after=unobscuredCourseRect(this.frame);
           if(this.valid()&&this.frame.ownerDocument.defaultView===this.sourceWindow&&revision===this.revision&&after&&JSON.stringify(before)===JSON.stringify(after)&&zoom===wc.getZoomFactor()&&!image.isEmpty()){
             const size=image.getSize(), ratio=Math.min(1,2560/size.width,1600/size.height);
@@ -140,13 +155,17 @@ export class PictureProjection {
             if(data.length > 8*1024*1024) throw new Error("Course frame exceeds capture budget");
             this.image.src="data:image/jpeg;base64,"+Buffer.from(data).toString("base64");
             await this.image.decode();
-            if(this.stopped) return;
+            if(this.stopped || holdRevision!==this.holdRevision) return;
             this.frames++;
             this.presented();
           }
         }
       }
-    } catch(error){if(!this.stopped){this.stop();this.failed(error);}return;}
-    if(!this.stopped) this.timer=this.timerWindow.setTimeout(()=>{void this.tick();},80);
+    } catch(error) {
+      if(!this.stopped && holdRevision===this.holdRevision){this.stop();this.failed(error);}
+    } finally {
+      this.capturing=false;
+      if(!this.stopped && !this.held) this.timer=this.timerWindow.setTimeout(()=>{void this.tick();},80);
+    }
   }
 }

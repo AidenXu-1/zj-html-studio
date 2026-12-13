@@ -33,6 +33,7 @@ export interface PresentationSource {
   getPresentationContext(): PresentationContext | null;
   getLectureContext(): LectureContext | null;
   getProjectionElement?(): HTMLIFrameElement | null;
+  openClassroom?(focus?: boolean): boolean;
   capturePresentationContext(): Promise<PresentationContext | null>;
   goToPresentationPage(page: number): boolean;
   updatePresentationControls(): void;
@@ -45,6 +46,7 @@ export interface ProjectionRecord {
   leaf: WorkspaceLeaf;
   view: ProjectionView | null;
   ready: boolean;
+  held?: boolean;
   acknowledgedPage: number | null;
 }
 
@@ -55,7 +57,8 @@ export class Presenter extends Component {
   private readonly revealedFiles = new WeakMap<PresentationSource, string>();
   private activeSource: PresentationSource | null = null;
   private projection: ProjectionRecord | null = null;
-  private starting = false;
+  private starting: PresentationSource | null = null;
+  private holdDuringStart = false;
   private disposed = false;
   private sequence = 0;
   readonly notes: LectureStore;
@@ -133,6 +136,32 @@ export class Presenter extends Component {
   }
   get output(): ProjectionRecord | null { return this.projection; }
 
+  isHeld(source: PresentationSource): boolean {
+    return this.projection?.source === source ? Boolean(this.projection.held)
+      : this.starting === source && this.holdDuringStart;
+  }
+
+  /** Freeze the actual output, not merely the page indicator in the toolbar. */
+  holdProjection(source: PresentationSource): void {
+    const output = this.projection;
+    if (this.starting === source) this.holdDuringStart = true;
+    if (output?.source !== source || output.held) return;
+    output.held = true;
+    output.view?.setHeld(true);
+    source.updatePresentationControls();
+    this.notify();
+  }
+
+  resumeProjection(source: PresentationSource): void {
+    const output = this.projection;
+    if (this.starting === source) this.holdDuringStart = false;
+    if (output?.source !== source || !output.held) return;
+    output.held = false;
+    // Revalidate the live file, session and page before unfreezing the capture.
+    this.sourceChanged(source);
+    if (this.projection === output) output.view?.setHeld(false);
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -160,10 +189,11 @@ export class Presenter extends Component {
       if (context && output.context.picture) context = { ...context, picture: true };
       if (!context || context.filePath !== output.context.filePath || context.mode !== output.context.mode
         || context.scopeRelativePath !== output.context.scopeRelativePath
+        || (output.held && context.sessionId !== output.context.sessionId)
         || (!output.context.picture && context.sessionId === output.context.sessionId && !sameDeckStructure(context.deck, output.context.deck))) {
         this.stopProjection();
         new Notice("课件页码或允许范围已改变，投屏已结束。需要时可重新开始。");
-      } else {
+      } else if (!output.held) {
         const reload = context.sessionId !== output.context.sessionId;
         output.context = context;
         if (reload) {
@@ -178,11 +208,11 @@ export class Presenter extends Component {
         }
       }
     }
-    if (this.activeSource === source && source.file) {
+    if (this.activeSource === source && source.file && source.getLectureContext()) {
       const filePath = source.file.path;
       if (this.plugin.settings.lectureNotes?.[filePath] && this.revealedFiles.get(source) !== filePath) {
         this.revealedFiles.set(source, filePath);
-        void this.showNotes(false);
+        void this.showNotes(false, source);
       }
     }
     source.updatePresentationControls();
@@ -198,6 +228,7 @@ export class Presenter extends Component {
   async showNotes(focus = true, source?: PresentationSource): Promise<void> {
     if (source && !this.projection) this.activeSource = source;
     try {
+      if ((source ?? this.source)?.openClassroom?.(focus)) return;
       await this.plugin.app.workspace.ensureSideLeaf(LECTURE_VIEW_TYPE, "right", { active: focus, reveal: true });
       if (this.source) await this.refreshManualPages(this.source);
       this.notify();
@@ -274,7 +305,7 @@ export class Presenter extends Component {
     }
   }
 
-  async startProjection(source: PresentationSource): Promise<void> {
+  async startProjection(source: PresentationSource, followPicture = false): Promise<void> {
     if (this.disposed || this.starting) return;
     if (this.projection) {
       if (this.projection.source !== source) {
@@ -282,17 +313,20 @@ export class Presenter extends Component {
       } else this.projection.view?.focusWindow();
       return;
     }
-    this.starting = true;
+    this.starting = source;
+    this.holdDuringStart = false;
     let record: ProjectionRecord | null = null;
     try {
       const context = await source.capturePresentationContext();
+      if (this.holdDuringStart) return;
       if (!context || this.disposed || !this.sources.has(source)) {
         new Notice("课件还没有加载完成，请待画面显示后再投屏。");
         return;
       }
       const leaf = this.plugin.app.workspace.openPopoutLeaf({ size: { width: 1100, height: 700 } });
       leaf.setPinned(true);
-      record = { id: `projection-${++this.sequence}`, source, context, leaf, view: null, ready: false, acknowledgedPage: null };
+      record = { id: `projection-${++this.sequence}`, source, context: followPicture ? { ...context, picture: true } : context,
+        leaf, view: null, ready: false, acknowledgedPage: null };
       this.projection = record;
       // Obsidian returns the leaf before its DOM has moved into the new window.
       // Bind the view's message/fullscreen listeners only after that move.
@@ -307,7 +341,7 @@ export class Presenter extends Component {
       if (record && this.projection === record) this.stopProjection();
       console.error("[ZJ HTML Studio] Cannot start projection", error);
       new Notice("投屏未能打开，本机课件可以继续使用。请稍后再试。");
-    } finally { this.starting = false; }
+    } finally { this.starting = null; this.holdDuringStart = false; }
   }
 
   attachProjection(id: string, view: ProjectionView): ProjectionRecord | null {

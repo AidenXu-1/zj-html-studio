@@ -53,6 +53,21 @@ describe("projection initial loading and page-change deadlines", () => {
     view.stop();
   });
 
+  it("sends one navigation per target during delayed, multi-step transitions", () => {
+    const { view, state, postMessage } = fixture();
+    state.acknowledgedPage = 1;
+    view.syncPage(15);
+    for (let i = 2; i < 15; i++) {
+      state.acknowledgedPage = i;
+      view.syncPage(15);
+    }
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    view.syncPage(8);
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 8 }));
+    view.stop();
+  });
+
   it("still ends a stalled page change after initial loading has finished", () => {
     const { view, state, failed } = fixture();
     view.syncPage(15);

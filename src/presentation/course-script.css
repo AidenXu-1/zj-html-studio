@@ -1,0 +1,118 @@
+/* Match the inline manuscript's rhythm without restyling the standalone notes view. */
+.hs-course .hs-rail-page { margin-bottom: 16px; }
+.hs-course .hs-rail-page h2.html-studio-lecture-slide-title {
+  font-size: max(18px, var(--hs-script-size));
+  line-height: 1.5;
+  letter-spacing: -.02em;
+}
+.hs-course .hs-rail-reader .html-studio-lecture-formats { margin-left: -5px; gap: 10px; }
+.hs-course .hs-rail-reader button.html-studio-lecture-style {
+  min-width: 0;
+  gap: 5px;
+  padding-inline: 5px;
+  color: var(--text-muted);
+}
+.hs-course .hs-rail-reader .cm-placeholder { color: var(--text-muted); font-weight: 400; }
+.hs-course .hs-rail-reader .cm-editor { font-family: var(--font-interface); }
+.hs-course .hs-rail-reader .html-studio-lecture-block,
+.hs-course .hs-rail-reader .hs-teaching-copy {
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  line-height: 1.82;
+}
+.hs-course .hs-rail-reader .hs-teaching-copy p { margin: 0 0 .95em; }
+.hs-course .hs-rail-reader .hs-rail-remark {
+  background: transparent;
+  color: var(--text-muted);
+  border-left: 2px solid var(--background-modifier-border-hover);
+  border-radius: 0;
+  padding: 4px 10px;
+}
+.hs-course .hs-rail-peek > span, .hs-course .hs-rail-remark > span:first-child { flex: none; }
+.hs-course .hs-rail-preview { line-height: 1.7; overflow-wrap: anywhere; color: var(--text-normal); }
+.hs-course .html-studio-lecture-nav { font-size: 13px; font-variant-numeric: tabular-nums; }
+.hs-course .html-studio-lecture-nav .hs-rail-tool {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.hs-course .html-studio-lecture-nav input { font-weight: 550; width: 4ch; color: var(--text-normal); }
+.hs-course .html-studio-lecture-picker button[aria-expanded=true] svg { transform: scaleY(-1); }
+@media (prefers-reduced-motion: no-preference) {
+  .hs-course .hs-rail-peek svg,
+  .hs-course .html-studio-lecture-picker button svg { transition: transform 165ms var(--hs-ease); }
+}
+
+/* Teacher-only manuscript selection and preview. Follow the active vault theme. */
+.modal.html-studio-script-dialog {
+  width: min(570px, calc(100vw - 28px));
+  overflow-wrap: anywhere;
+}
+.html-studio-script-dialog .modal-content p,
+.html-studio-script-impact {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
+  margin-block: 10px;
+}
+.html-studio-script-list,
+.html-studio-script-example,
+.html-studio-script-preview {
+  max-height: min(48vh, 430px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.html-studio-script-example,
+.html-studio-script-preview {
+  margin-block: 12px;
+  padding: 12px 16px;
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  font-size: var(--font-ui-medium);
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.html-studio-script-dialog .html-studio-script-remark {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  line-height: 1.7;
+}
+.html-studio-script-list button {
+  display: block;
+  height: auto;
+  width: 100%;
+  background: transparent;
+  box-shadow: none;
+  padding: 8px 10px;
+  line-height: 1.55;
+  font-size: var(--font-ui-medium);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
+}
+.html-studio-script-list button:hover,
+.html-studio-script-list button[aria-current=true] {
+  background: var(--background-modifier-hover);
+}
+.html-studio-script-preview .is-current,
+.html-studio-script-list button[aria-current=true] {
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  color: var(--text-normal);
+}
+.html-studio-script-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .html-studio-script-list button { transition: background-color 130ms ease; }
+}
+@media (max-height: 500px) {
+  .html-studio-script-list { max-height: 32vh; }
+}

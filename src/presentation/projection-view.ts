@@ -22,6 +22,7 @@ export class ProjectionView extends ItemView {
   private ticket: PreviewDocumentLoadTicket | null = null;
   private generation = 0;
   private desiredPage = 0;
+  private requestedPage = 0;
   private acknowledgedPage = 0;
   private loaded = false;
   private verified = false;
@@ -34,6 +35,8 @@ export class ProjectionView extends ItemView {
   private display: ProjectionDisplay | null = null;
   private displayStarted = false;
   private picture: PictureProjection | null = null;
+  private held = false;
+  private lastDetail = "";
 
   constructor(leaf: WorkspaceLeaf, private readonly presenter: Presenter) { super(leaf); }
   private get timerWindow(): Window { return this.presenter.plugin.app.workspace.containerEl.win; }
@@ -76,6 +79,9 @@ export class ProjectionView extends ItemView {
       if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape" && (this.contentEl.doc.fullscreenElement || this.display?.fullscreen)) {
         event.preventDefault();void this.toggleFullscreen();
+      } else if (this.held && event.key.toLowerCase() !== "f") {
+        // While searching/preparing, the output window must not navigate the teacher's page.
+        return;
       } else if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(event.key)) {
         event.preventDefault();this.presenter.jump(this.desiredPage + 1);
       } else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(event.key)) {
@@ -109,10 +115,22 @@ export class ProjectionView extends ItemView {
 
   focusWindow(): void { this.contentEl.win.focus();this.showControls(); }
 
+  setHeld(held: boolean): void {
+    if (this.held === held) return;
+    this.held = held;
+    this.picture?.setHeld(held);
+    this.syncDetail();
+    if (this.picture && !this.ready) {
+      this.timerWindow.clearTimeout(this.timeout);
+      this.timeout = held ? 0 : this.timerWindow.setTimeout(() => this.fail(), 15_000);
+    }
+  }
+
   async loadPresentation(context: PresentationContext): Promise<void> {
     this.stop();
     const generation = this.generation;
     this.context = context;
+    this.held = Boolean(this.presenter.output?.held);
     this.desiredPage = context.deck.current;
     this.message?.setText("正在准备投屏…");
     this.message?.removeClass("is-hidden");
@@ -120,7 +138,7 @@ export class ProjectionView extends ItemView {
       const source = this.presenter.output?.source;
       const frame = source?.getProjectionElement?.();
       if (!frame || !this.surface || !source) { this.fail(); return; }
-      this.timeout = this.timerWindow.setTimeout(() => this.fail(), 15_000);
+      if (!this.held) this.timeout = this.timerWindow.setTimeout(() => this.fail(), 15_000);
       this.picture = new PictureProjection(frame, this.surface,
         () => this.presenter.output?.source === source && source.getProjectionElement?.() === frame,
         () => {
@@ -136,6 +154,7 @@ export class ProjectionView extends ItemView {
           console.error("[ZJ HTML Studio] Course picture projection failed", error);
           this.fail();
         }, remote?.BrowserWindow, this.timerWindow);
+      this.picture.setHeld(this.held);
       this.picture.start();
       return;
     }
@@ -191,12 +210,19 @@ export class ProjectionView extends ItemView {
   }
 
   syncPage(page: number): void {
-    if (this.picture && this.presenter.output?.view === this) this.context = this.presenter.output.context;
+    if (this.presenter.output?.view === this) this.context = this.presenter.output.context;
     if (!this.context || page < 1 || page > this.context.deck.pages.length || !Number.isSafeInteger(page)) return;
     this.desiredPage = page;
-    if (this.acknowledgedPage === page) return;
+    if (this.acknowledgedPage === page && !this.requestedPage) { this.syncDetail(); return; }
+    this.lastDetail = "";
     if (this.port && this.session?.searchChannel) {
-      this.port.postMessage({ channel: this.session.searchChannel, type: "html-studio-deck-go", page });
+      // One request drives the full journey through native next/previous
+      // buttons. Reissuing it for every intermediate report cancels the
+      // previous journey and can click ahead of the author's animation.
+      if (this.requestedPage !== page && (this.acknowledgedPage || !this.context.deck.adapter)) {
+        this.requestedPage = page;
+        this.port.postMessage({ channel: this.session.searchChannel, type: "html-studio-deck-go", page });
+      }
       // The bridge can connect while a large document is still streaming.
       // Initial loading has its own size-aware deadline; only time out a
       // stalled page change after the document has loaded and been verified.
@@ -205,6 +231,19 @@ export class ProjectionView extends ItemView {
         if (this.acknowledgedPage !== this.desiredPage) this.fail();
       }, 3_000);
     }
+  }
+
+  /** Wait for the page itself to be confirmed before applying in-page details. */
+  private syncDetail(): void {
+    const deck = this.context?.deck;
+    if (!this.ready || !this.port || !this.session?.searchChannel || !deck || this.acknowledgedPage !== deck.current) return;
+    if (deck.fragment === undefined && !deck.videos && !this.lastDetail) return;
+    const action = this.held ? { page: deck.current, held: true }
+      : { page: deck.current, fragment: deck.fragment, videos: deck.videos };
+    const key = JSON.stringify(action);
+    if (this.lastDetail === key) return;
+    this.lastDetail = key;
+    this.port.postMessage({ channel: this.session.searchChannel, type: "html-studio-audience-detail", ...action });
   }
 
   stop(): void {
@@ -217,7 +256,8 @@ export class ProjectionView extends ItemView {
     this.timerWindow.clearTimeout(this.timeout);this.timeout = 0;
     this.timerWindow.clearTimeout(this.syncTimer);this.syncTimer = 0;
     this.loaded = false;this.verified = false;this.ready = false;this.started = false;
-    this.acknowledgedPage = 0;
+    this.acknowledgedPage = this.requestedPage = 0;
+    this.lastDetail = "";
     const session = this.session;this.session = null;
     if (session) void this.presenter.plugin.previewServer.revokeSession(session.token).catch(error => {
       console.error("[ZJ HTML Studio] Projection cleanup failed", error);
@@ -232,6 +272,8 @@ export class ProjectionView extends ItemView {
     const port = event.ports[0];
     if (!port) return;
     this.port?.close();this.port = port;
+    this.acknowledgedPage = this.requestedPage = 0;
+    this.lastDetail = "";
     port.addEventListener("message", message => {
       if (this.port !== port || this.session !== session) return;
       const value = message.data as Partial<SearchBridgeMessage> | null;
@@ -250,6 +292,7 @@ export class ProjectionView extends ItemView {
       }
       if (state.current !== this.desiredPage) { this.syncPage(this.desiredPage); return; }
       this.timerWindow.clearTimeout(this.syncTimer);this.syncTimer = 0;
+      this.requestedPage = 0;
       this.checkReady();
       if (this.ready) this.presenter.acknowledgeProjection(this, state.current);
     });
@@ -265,6 +308,7 @@ export class ProjectionView extends ItemView {
     this.timerWindow.clearTimeout(this.timeout);this.timeout = 0;
     this.message?.addClass("is-hidden");
     this.iframe?.addClass("is-ready");
+    this.syncDetail();
     this.presenter.acknowledgeProjection(this, this.acknowledgedPage);
     if (!this.displayStarted) {
       this.displayStarted = true;

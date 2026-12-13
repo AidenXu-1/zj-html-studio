@@ -47,7 +47,8 @@ class MarkdownBlock extends WidgetType {
 export class LectureEditor {
   readonly view: EditorView;
   private updating = false;
-  constructor(parent: HTMLElement, app: App, owner: Component, private path: string, text: string, page: number, onChange: (text: string) => void, onCompositionEnd: () => void, onBlur: () => void, onFormatChange: () => void = () => {}) {
+  constructor(parent: HTMLElement, app: App, owner: Component, private path: string, text: string, page: number, onChange: (text: string) => void, onCompositionEnd: () => void, onBlur: () => void, onFormatChange: () => void = () => {},
+    emptyHint = "写下这一页的讲述提示…") {
     const decorate = (state: EditorState): DecorationSet => {
       const ranges: Range<Decoration>[] = [];
       const active = state.field(focused);
@@ -67,7 +68,7 @@ export class LectureEditor {
         { key: "Enter", run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
         { key: "Backspace", run: deleteMarkupBackward }, ...defaultKeymap, ...historyKeymap
       ]), EditorView.lineWrapping,
-      focused, blocks, placeholder("写下这一页的讲述提示…"),
+      focused, blocks, placeholder(emptyHint),
       EditorView.contentAttributes.of({ "aria-label": `第 ${page} 页讲义`, "aria-multiline": "true", spellcheck: "false" }),
       EditorView.updateListener.of(update => {
         if (update.docChanged && !this.updating) onChange(update.state.doc.toString());

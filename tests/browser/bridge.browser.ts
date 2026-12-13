@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { injectSearchBridge, type SearchBridgeMessage } from "../../src/server/search-bridge";
+import { wrappedDeck } from "../fixtures/wrapped-deck";
 
 interface Harness {
   states: SearchBridgeMessage[];
@@ -51,6 +52,47 @@ async function waitForPage(page: Page, current: number): Promise<void> {
 }
 
 describe("actual Chromium page bridge", () => {
+  it("checks the controller once before each jump and re-reads the rendered slide after it", async () => {
+    const html = wrappedDeck(148).replace("window.__deck={count:frames.length,show};", `
+      let scans = 0;
+      Object.defineProperty(window, "__deck", { get() {
+        ++scans;
+        queueMicrotask(() => { scans = 0; });
+        return { count: frames.length, show(n) {
+          frames[n].dataset.scans = String(scans);
+          frames[n].querySelector("h1").textContent = "Now showing " + (n+1);
+          show(n);
+        } };
+      } });
+    `);
+    const page = await open(html);
+    try {
+      await waitForPage(page, 1);
+      for (const target of [148, 2, 35]) {
+        await page.evaluate(n => (window as unknown as Harness).port.postMessage({ channel: "test-channel", type: "html-studio-deck-go", page: n }), target);
+        await waitForPage(page, target);
+        expect(await page.frameLocator("iframe").locator(".frame.cur").getAttribute("data-scans")).toBe("1");
+        expect(await page.evaluate(n => (window as unknown as Harness).states.at(-1)?.deck?.pages[n-1]?.title, target)).toBe(`Now showing ${target}`);
+      }
+    } finally { await page.close(); }
+  });
+
+  it("retains the first matching anchor for each page when outlines have duplicates", async () => {
+    const html = wrappedDeck(3, false).replace("<script>", `
+      <a href="#p1" onclick="show(0);return false">First</a>
+      <a href="#p2" onclick="show(1);return false">Second</a>
+      <a href="#p3" onclick="show(2);return false">Third</a>
+      <a href="#p3" onclick="show(0);return false">Other</a>
+      <script>`);
+    const page = await open(html);
+    try {
+      await waitForPage(page, 1);
+      await page.evaluate(() => (window as unknown as Harness).port.postMessage({ channel: "test-channel", type: "html-studio-deck-go", page: 3 }));
+      await waitForPage(page, 3);
+      expect(await page.frameLocator("iframe").locator(".frame.cur").getAttribute("id")).toBe("p3");
+    } finally { await page.close(); }
+  });
+
   it("recognizes 26 slide-prefixed pages, follows author controls, and restores the real page", async () => {
     const page = await open(slidePrefixDeck);
     try {

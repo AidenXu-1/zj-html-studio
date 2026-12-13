@@ -5,11 +5,33 @@ export interface DeckPage {
   title: string;
 }
 
+/** Only ordinal playback positions cross between independently loaded documents. */
+export interface DeckVideo {
+  time: number;
+  playing: boolean;
+  rate: number;
+}
+
 export interface DeckState {
   current: number;
   pages: DeckPage[];
   adapter?: "reveal" | "swiper" | "dom";
   canNavigate?: boolean;
+  fragment?: number;
+  videos?: DeckVideo[];
+}
+
+function parseVideos(value: unknown): DeckVideo[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) return null;
+  const result: DeckVideo[] = [];
+  for (const raw of value as unknown[]) {
+    if (!raw || typeof raw !== "object") return null;
+    const { time, rate, playing } = raw as Partial<DeckVideo>;
+    if (typeof playing !== "boolean" || typeof time !== "number" || !Number.isFinite(time) || time < 0 || time > 86_400
+      || typeof rate !== "number" || !Number.isFinite(rate) || rate < .25 || rate > 4) return null;
+    result.push({ time, rate, playing });
+  }
+  return result;
 }
 
 /** Only data describing slides crosses the page bridge, never note contents. */
@@ -39,7 +61,13 @@ export function parseDeckState(value: unknown): DeckState | null {
     if (typeof page.title !== "string" || page.title.length > 160) return null;
     pages.push({ hash: page.hash, title: page.title.replace(/\p{Cc}/gu, " ").trim() });
   }
-  return { current: data.current, pages, ...(adapter ? { adapter, canNavigate: data.canNavigate } : {}) };
+  const deck: DeckState = { current: data.current, pages, ...(adapter ? { adapter, canNavigate: data.canNavigate } : {}) };
+  // Invalid optional details should never disable ordinary slide navigation.
+  if (adapter === "reveal" && typeof data.fragment === "number" && Number.isSafeInteger(data.fragment)
+    && data.fragment >= -1 && data.fragment < 500) deck.fragment = data.fragment;
+  const videos = parseVideos(data.videos);
+  if (videos) deck.videos = videos;
+  return deck;
 }
 
 export function isDeckPageNumber(value: unknown, total: number): value is number {

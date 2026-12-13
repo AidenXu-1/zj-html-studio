@@ -64,7 +64,7 @@ try {
   await main.evaluate(() => app.plugins.plugins["zj-html-studio"].presenter.showNotes());
   await main.locator(".html-studio-lecture:visible .cm-content").waitFor();
   await main.evaluate(async () => {
-    const canvas = document.querySelector(".html-studio-preview-canvas");
+    const canvas = app.plugins.plugins["zj-html-studio"].presenter.source.contentEl.querySelector(".html-studio-preview-canvas");
     let previous = "", stable = 0;
     for (let i = 0; i < 120 && stable < 6; i++) {
       await new Promise(resolve => requestAnimationFrame(resolve));
@@ -186,7 +186,7 @@ try {
   await main.evaluate(() => { app.workspace.moveLeafToPopout(app.plugins.plugins["zj-html-studio"].presenter.source.leaf); });
   popout = await moved; await migrated(false); await waitPage(3);
   await main.waitForFunction(() => app.plugins.plugins["zj-html-studio"].presenter.source.searchMatchPages.length === 2);
-  assert.equal(await main.locator('input[aria-label="跳转到课件页码"]').inputValue(), "3");
+  assert.equal(await popout.locator('.hs-course-rail input[aria-label="跳转到课件页码"]').inputValue(), "3");
   const placeholderId = await main.evaluate(() => {
     const leaf = app.plugins.plugins["zj-html-studio"].presenter.source.leaf;
     const placeholder = app.workspace.createLeafInParent(leaf.parent, leaf.parent.children.length);
@@ -203,7 +203,7 @@ try {
   await main.evaluate(id => app.workspace.iterateAllLeaves(leaf => { if (leaf.id === id) leaf.detach(); }), placeholderId);
   await closed;
   await main.waitForFunction(() => app.plugins.plugins["zj-html-studio"].presenter.source.searchMatchPages.length === 2);
-  assert.equal(await main.locator('input[aria-label="跳转到课件页码"]').inputValue(), "3");
+  assert.equal(await main.locator('.hs-course-rail input[aria-label="跳转到课件页码"]').inputValue(), "3");
   checks.push("Retained search survives an async-navigation course moving out and back without cancelling page 3 restoration or notes");
   assert.deepEqual(errors, []); passed = true;
 } catch (error) {
