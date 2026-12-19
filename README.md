@@ -1,4 +1,4 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/zj-html-studio-white.png"><img src="assets/zj-html-studio.png" width="40" height="40" align="middle" alt=""></picture>&nbsp;ZJ HTML Studio</h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="assets/zj-html-studio-white.png"><img src="assets/zj-html-studio.png" width="40" height="40" align="top" alt=""></picture>&nbsp;ZJ HTML Studio</h1>
 
 Open local HTML in Obsidian, edit slide notes in the sidebar, and present the course in a separate window.
 
